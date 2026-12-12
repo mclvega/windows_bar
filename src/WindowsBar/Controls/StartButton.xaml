@@ -13,8 +13,8 @@
                 <MenuItem Header="Conexiones de _red" Tag="ms-settings:network" Click="Launch_Click" />
                 <MenuItem Header="Administraci_ón de discos" Tag="diskmgmt.msc" Click="Launch_Click" />
                 <MenuItem Header="_Administración de equipos" Tag="compmgmt.msc" Click="Launch_Click" />
-                <MenuItem Header="_Terminal" Tag="wt.exe" Click="Launch_Click" />
-                <MenuItem Header="Terminal (_Administrador)" Tag="wt.exe" Click="LaunchAdmin_Click" />
+                <MenuItem Header="_Terminal" Tag="%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" Click="Launch_Click" />
+                <MenuItem Header="Terminal (_Administrador)" Tag="%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" Click="LaunchAdmin_Click" />
                 <Separator />
                 <MenuItem Header="Administrador de _tareas" Tag="taskmgr.exe" Click="Launch_Click" />
                 <MenuItem Header="Co_nfiguración" Tag="ms-settings:" Click="Launch_Click" />

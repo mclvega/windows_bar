@@ -153,6 +153,7 @@ namespace WindowsBar.Interop
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO info);
 
+        public const uint SEE_MASK_DOENVSUBST = 0x00000200;
         public const uint SEE_MASK_FLAG_NO_UI = 0x00000400;
         public const uint SEE_MASK_HMONITOR = 0x00200000;
         public const int SW_SHOWNORMAL = 1;

@@ -71,7 +71,7 @@ namespace WindowsBar.Services
                 var info = new NativeMethods.SHELLEXECUTEINFO
                 {
                     cbSize = Marshal.SizeOf<NativeMethods.SHELLEXECUTEINFO>(),
-                    fMask = NativeMethods.SEE_MASK_FLAG_NO_UI | (host != null ? NativeMethods.SEE_MASK_HMONITOR : 0),
+                    fMask = NativeMethods.SEE_MASK_FLAG_NO_UI | NativeMethods.SEE_MASK_DOENVSUBST | (host != null ? NativeMethods.SEE_MASK_HMONITOR : 0),
                     lpVerb = verb,
                     lpFile = viaExplorer ? "explorer.exe" : path,
                     lpParameters = viaExplorer ? path : args,

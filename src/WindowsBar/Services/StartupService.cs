@@ -9,6 +9,8 @@ namespace WindowsBar.Services
     {
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string ValueName = "WindowsBar";
+        private const string InstallerKey = @"Software\WindowsBar";
+        private const string InstallerValueName = "InstallerStartWithWindows";
 
         public static string ExePath => Environment.ProcessPath;
 
@@ -41,6 +43,29 @@ namespace WindowsBar.Services
 
                 if (IsDevelopmentBuild) return false;
                 key.SetValue(ValueName, $"\"{ExePath}\"");
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Si el instalador dejó la respuesta a "Iniciar con Windows", la copia a la configuración y
+        /// borra el valor. Devuelve true si cambió la configuración (hay que guardarla).
+        /// </summary>
+        public static bool ApplyInstallerChoice(AppSettingsData data)
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(InstallerKey, true);
+                if (key?.GetValue(InstallerValueName) is not int choice) return false;
+
+                key.DeleteValue(InstallerValueName, false);
+                bool enabled = choice != 0;
+                if (data.StartWithWindows == enabled) return false;
+                data.StartWithWindows = enabled;
                 return true;
             }
             catch

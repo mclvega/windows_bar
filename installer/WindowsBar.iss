@@ -37,6 +37,7 @@ CloseApplications=no
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
+Name: "startup"; Description: "Iniciar WindowsBar al iniciar Windows"
 Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; Flags: unchecked
 
 [Files]
@@ -47,8 +48,12 @@ Name: "{group}\WindowsBar"; Filename: "{app}\WindowsBar.exe"
 Name: "{userdesktop}\WindowsBar"; Filename: "{app}\WindowsBar.exe"; Tasks: desktopicon
 
 [Registry]
-; Inicio con Windows (la app lo mantiene según el interruptor "Iniciar con Windows").
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WindowsBar"; ValueData: """{app}\WindowsBar.exe"""; Flags: uninsdeletevalue
+; Inicio con Windows, solo si se eligió al instalar (después la app lo mantiene según el interruptor "Iniciar con Windows").
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WindowsBar"; ValueData: """{app}\WindowsBar.exe"""; Flags: uninsdeletevalue; Tasks: startup
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "WindowsBar"; Flags: deletevalue; Tasks: not startup
+; Traspaso de la elección a la app: al arrancar la copia a su configuración y borra el valor.
+Root: HKCU; Subkey: "Software\WindowsBar"; ValueType: dword; ValueName: "InstallerStartWithWindows"; ValueData: "1"; Flags: uninsdeletekey; Tasks: startup
+Root: HKCU; Subkey: "Software\WindowsBar"; ValueType: dword; ValueName: "InstallerStartWithWindows"; ValueData: "0"; Flags: uninsdeletekey; Tasks: not startup
 
 [Run]
 ; A través de Explorer, para que herede el entorno normal del usuario (como publish.ps1).

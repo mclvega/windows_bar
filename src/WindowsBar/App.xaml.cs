@@ -44,6 +44,9 @@ namespace WindowsBar
                 settings.Save();
             }
 
+            // La respuesta del instalador a "Iniciar con Windows" manda sobre la configuración guardada.
+            if (StartupService.ApplyInstallerChoice(settings.Data))
+                settings.Save();
             StartupService.EnsureConsistent(settings.Data.StartWithWindows);
 
             Services = new AppServices(shellManager, settings);
