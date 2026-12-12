@@ -8,7 +8,8 @@
            Opened="PreviewPopup_Opened" Closed="PreviewPopup_Closed">
         <Border x:Name="PopupRoot" Background="{StaticResource MenuBackground}" BorderBrush="{StaticResource MenuBorder}"
                 BorderThickness="1" Padding="6"
-                MouseEnter="PopupRoot_MouseEnter" MouseLeave="PopupRoot_MouseLeave">
+                MouseEnter="PopupRoot_MouseEnter" MouseLeave="PopupRoot_MouseLeave"
+                AllowDrop="True" DragEnter="PopupRoot_DragEnter" DragOver="PopupRoot_DragOver" DragLeave="PopupRoot_DragLeave">
             <ItemsControl x:Name="Cards" Focusable="False">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
@@ -19,7 +20,8 @@
                     <DataTemplate>
                         <Border x:Name="Card" CornerRadius="6" Padding="8,6,8,8" Margin="2" Background="Transparent"
                                 MouseLeftButtonUp="Card_MouseLeftButtonUp"
-                                MouseEnter="Card_MouseEnter" MouseLeave="Card_MouseLeave">
+                                MouseEnter="Card_MouseEnter" MouseLeave="Card_MouseLeave"
+                                AllowDrop="True" DragEnter="Card_DragEnter" Drop="Card_Drop">
                             <StackPanel Width="200">
                                 <DockPanel Height="24" Margin="0,0,0,6">
                                     <Button DockPanel.Dock="Right" Style="{StaticResource BarButton}" Width="24" Height="24"

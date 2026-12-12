@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using ManagedShell.UWPInterop;
+using ManagedShell.WindowsTasks;
 using WindowsBar.Interop;
 using WindowsBar.Views;
 
@@ -86,6 +90,68 @@ namespace WindowsBar.Services
                 DiagLog.Write($"[Abrir] ERROR al abrir {path}: {ex.Message}");
             }
         }
+
+        /// <summary>
+        /// Abre archivos o carpetas soltados sobre el botón de una app con esa app, como la barra de Windows.
+        /// Devuelve false si la app no admite abrirlos (no se sabe qué ejecutar).
+        /// </summary>
+        public static bool OpenWith(TaskGroup group, IReadOnlyList<string> paths, TaskbarWindow host)
+        {
+            if (group == null || paths == null || paths.Count == 0) return false;
+            string target = OpenWithTarget(group);
+            DiagLog.Write($"[Soltar] {paths.Count} elemento(s) sobre '{group.Name}' → {target ?? "(sin app)"}");
+            if (target == null) return false;
+
+            // App empaquetada: Windows la activa con los archivos.
+            if (target.StartsWith(AppsFolderPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                GrantForegroundToLaunchedApps();
+                bool ok = AppActivation.ActivateForFiles(target.Substring(AppsFolderPrefix.Length), paths);
+                if (!ok) DiagLog.Write($"[Soltar] ERROR al activar '{group.Name}' con los archivos");
+                return ok;
+            }
+
+            // Explorador de archivos: las carpetas se abren en él y los archivos con su app predeterminada.
+            if (string.Equals(Path.GetFileName(target), "explorer.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (string path in paths) Launch(path, null, host);
+                return true;
+            }
+
+            string files = string.Join(" ", paths.Select(p => $"\"{p}\""));
+            string args = string.IsNullOrWhiteSpace(group.LaunchArguments) ? files : $"{group.LaunchArguments} {files}";
+            App.Services.LaunchPlacer.Expect(group, host);
+            Launch(target, args, host);
+            return true;
+        }
+
+        /// <summary>Ejecutable (o "shell:AppsFolder\AUMID") con que se abren los archivos soltados, o null.</summary>
+        public static string OpenWithTarget(TaskGroup group)
+        {
+            string path = group?.LaunchPath;
+            if (string.IsNullOrEmpty(path)) return null;
+            if (path.StartsWith(AppsFolderPrefix, StringComparison.OrdinalIgnoreCase)) return path;
+
+            // Windows ignora los argumentos al abrir un .lnk: se usa su destino.
+            if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                path = group.Pin?.TargetPath;
+            return !string.IsNullOrEmpty(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? path : null;
+        }
+
+        /// <summary>
+        /// Trae una ventana al frente mientras el usuario arrastra algo sobre la barra (para soltarlo dentro).
+        /// Durante el arrastre la entrada la tiene otra app: primero se recupera para poder cambiar el foco.
+        /// </summary>
+        public static void BringToFrontWhileDragging(ApplicationWindow window, TaskbarWindow host, string appName)
+        {
+            if (window == null) return;
+            GrantForegroundToLaunchedApps();
+            if (!LaunchPlacer.IsOnScreen(window.Handle, host)) LaunchPlacer.MoveToScreen(window.Handle, host, appName);
+            window.BringToFront();
+            DiagLog.Write($"[Arrastrar] '{appName}' traída al frente");
+        }
+
+        private const string AppsFolderPrefix = @"shell:AppsFolder\";
 
         public static void Open(string target, string args = "")
         {

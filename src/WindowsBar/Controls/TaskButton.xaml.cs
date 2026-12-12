@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using ManagedShell.Interop;
 using ManagedShell.WindowsTasks;
 using WindowsBar.Services;
@@ -25,6 +26,8 @@ namespace WindowsBar.Controls
         public TaskButton()
         {
             InitializeComponent();
+            _dragHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DragHoverDelayMs) };
+            _dragHoverTimer.Tick += DragHoverTimer_Tick;
         }
 
         private TaskbarWindow Host => Window.GetWindow(this) as TaskbarWindow;
@@ -39,6 +42,7 @@ namespace WindowsBar.Controls
 
         private void TaskButton_Unloaded(object sender, RoutedEventArgs e)
         {
+            EndDragHover();
             if (_group != null) _group.Windows.CollectionChanged -= Windows_CollectionChanged;
             foreach (var w in _rectHandlers) w.GetButtonRect -= Window_GetButtonRect;
             _rectHandlers.Clear();
@@ -174,6 +178,83 @@ namespace WindowsBar.Controls
             // La app se abre en el monitor de esta barra; si aparece en otro, LaunchPlacer la trae.
             App.Services.LaunchPlacer.Expect(_group, Host);
             ShellCommands.Launch(path, args, Host);
+        }
+        #endregion
+
+        #region Arrastrar archivos y carpetas
+        // Como la barra de Windows: al detenerse sobre una app abierta se trae su ventana al frente
+        // (o se muestran sus miniaturas si tiene varias) y al soltar sobre el botón se abren con esa app.
+        private const int DragHoverDelayMs = 500;
+        private readonly DispatcherTimer _dragHoverTimer;
+
+        /// <summary>Rutas de los archivos o carpetas arrastrados, o null si lo arrastrado no son archivos.</summary>
+        internal static string[] DroppedPaths(IDataObject data) =>
+            data?.GetDataPresent(DataFormats.FileDrop) == true && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths
+                ? paths
+                : null;
+
+        private bool CanOpenDropped => ShellCommands.OpenWithTarget(_group) != null;
+
+        private void AppButton_DragEnter(object sender, DragEventArgs e)
+        {
+            UpdateDragFeedback(e);
+            if (_group == null || DroppedPaths(e.Data) == null) return;
+
+            if (CanOpenDropped)
+            {
+                DropHintText.Text = $"Abrir con {_group.Name}";
+                DropHint.IsOpen = true;
+            }
+            if (_group.IsRunning && !_dragHoverTimer.IsEnabled) _dragHoverTimer.Start();
+        }
+
+        private void AppButton_DragOver(object sender, DragEventArgs e) => UpdateDragFeedback(e);
+
+        private void AppButton_DragLeave(object sender, DragEventArgs e)
+        {
+            // Al pasar entre los elementos internos del botón también llega DragLeave: solo cuenta salir de él.
+            Point p = e.GetPosition(AppButton);
+            if (p.X >= 0 && p.Y >= 0 && p.X < AppButton.ActualWidth && p.Y < AppButton.ActualHeight) return;
+            EndDragHover();
+            Preview?.HoverLeave();
+        }
+
+        private void AppButton_Drop(object sender, DragEventArgs e)
+        {
+            EndDragHover();
+            Preview?.Close();
+            var paths = DroppedPaths(e.Data);
+            e.Handled = true;
+            if (paths == null || !ShellCommands.OpenWith(_group, paths, Host)) e.Effects = DragDropEffects.None;
+        }
+
+        private void UpdateDragFeedback(DragEventArgs e)
+        {
+            e.Effects = DroppedPaths(e.Data) != null && CanOpenDropped ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void DragHoverTimer_Tick(object sender, EventArgs e)
+        {
+            _dragHoverTimer.Stop();
+            if (_group == null) return;
+
+            var windows = _group.Windows.Where(IsRealWindow).ToList();
+            if (windows.Count == 1)
+            {
+                Preview?.Close();
+                ShellCommands.BringToFrontWhileDragging(windows[0], Host, _group.Name);
+            }
+            else if (windows.Count > 1)
+            {
+                Preview?.ShowNow(AppButton, _group);
+            }
+        }
+
+        private void EndDragHover()
+        {
+            _dragHoverTimer.Stop();
+            DropHint.IsOpen = false;
         }
         #endregion
 

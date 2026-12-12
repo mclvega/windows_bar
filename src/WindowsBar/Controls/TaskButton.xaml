@@ -11,11 +11,25 @@
             PreviewMouseLeftButtonDown="AppButton_PreviewMouseLeftButtonDown"
             Click="AppButton_Click"
             MouseUp="AppButton_MouseUp"
-            ContextMenuOpening="AppButton_ContextMenuOpening">
+            ContextMenuOpening="AppButton_ContextMenuOpening"
+            AllowDrop="True"
+            DragEnter="AppButton_DragEnter"
+            DragOver="AppButton_DragOver"
+            DragLeave="AppButton_DragLeave"
+            Drop="AppButton_Drop">
         <Button.ContextMenu>
             <ContextMenu x:Name="Menu" />
         </Button.ContextMenu>
         <Grid Width="44" Height="40">
+            <!-- Etiqueta "Abrir con <app>" mientras se arrastran archivos sobre el botón (como Windows) -->
+            <Popup x:Name="DropHint" PlacementTarget="{Binding ElementName=AppButton}" Placement="Top"
+                   VerticalOffset="-8" AllowsTransparency="False" StaysOpen="True" IsHitTestVisible="False">
+                <Border Background="{StaticResource MenuBackground}" BorderBrush="{StaticResource MenuBorder}"
+                        BorderThickness="1" Padding="10,5">
+                    <TextBlock x:Name="DropHintText" Style="{StaticResource BarText}" />
+                </Border>
+            </Popup>
+
             <!-- Fondo según estado: activa / requiere atención -->
             <Border CornerRadius="4">
                 <Border.Style>

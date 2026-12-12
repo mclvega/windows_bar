@@ -284,6 +284,52 @@ namespace WindowsBar.Controls
             else Cards.ItemsSource = rest;
         }
 
+        #region Arrastrar archivos sobre las miniaturas
+        // Como en Windows: pasar con archivos sobre una miniatura trae esa ventana al frente para soltarlos
+        // dentro; soltarlos sobre la miniatura los abre con la app.
+        private void PopupRoot_DragEnter(object sender, DragEventArgs e)
+        {
+            _closeTimer.Stop();
+            UpdateDragFeedback(e);
+        }
+
+        private void PopupRoot_DragOver(object sender, DragEventArgs e) => UpdateDragFeedback(e);
+
+        private void PopupRoot_DragLeave(object sender, DragEventArgs e)
+        {
+            Point p = e.GetPosition(PopupRoot);
+            if (p.X >= 0 && p.Y >= 0 && p.X < PopupRoot.ActualWidth && p.Y < PopupRoot.ActualHeight) return;
+            _closeTimer.Stop();
+            _closeTimer.Start();
+        }
+
+        private void UpdateDragFeedback(DragEventArgs e)
+        {
+            e.Effects = TaskButton.DroppedPaths(e.Data) != null && ShellCommands.OpenWithTarget(_group) != null
+                ? DragDropEffects.Copy
+                : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Card_DragEnter(object sender, DragEventArgs e)
+        {
+            UpdateDragFeedback(e);
+            if ((sender as FrameworkElement)?.DataContext is not PreviewRow row || TaskButton.DroppedPaths(e.Data) == null) return;
+            if (NativeMethods.GetForegroundWindow() == row.Handle) return;
+            ShellCommands.BringToFrontWhileDragging(row.Window, Host, _group?.Name ?? row.Title);
+        }
+
+        private void Card_Drop(object sender, DragEventArgs e)
+        {
+            var group = _group;
+            var host = Host;
+            var paths = TaskButton.DroppedPaths(e.Data);
+            e.Handled = true;
+            Close();
+            if (paths == null || !ShellCommands.OpenWith(group, paths, host)) e.Effects = DragDropEffects.None;
+        }
+        #endregion
+
         private void TaskPreview_Unloaded(object sender, RoutedEventArgs e) => Close();
         #endregion
     }
