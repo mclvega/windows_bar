@@ -37,6 +37,8 @@ namespace WindowsBar.Services
         private readonly Dictionary<(NotifyIcon, string), DateTime> _lastTitleLog = new();
         private List<(string Path, uint? Uid, Guid? IconGuid)> _promoted = new();
         private bool _refreshPending;
+        private static readonly TimeSpan OrphanCheckInterval = TimeSpan.FromSeconds(5);
+        private readonly DispatcherTimer _orphanTimer;
 
         public ObservableCollection<NotifyIcon> Visible { get; } = new();
         public ObservableCollection<NotifyIcon> Overflow { get; } = new();
@@ -53,6 +55,9 @@ namespace WindowsBar.Services
             {
                 _notificationArea.TrayIcons.CollectionChanged += OnTrayIconsChanged;
             }
+
+            // Una app cerrada a la fuerza no borra su icono: sin esto quedaría congelado en la barra.
+            _orphanTimer = new DispatcherTimer(OrphanCheckInterval, DispatcherPriority.Background, (_, _) => RemoveOrphanIcons(), dispatcher);
 
             Refresh();
         }
@@ -107,6 +112,22 @@ namespace WindowsBar.Services
                 DiagLog.Write(e.PropertyName == nameof(NotifyIcon.Title)
                     ? $"[Bandeja] tooltip '{icon.Title}' (pid {pid})"
                     : $"[Bandeja] imagen nueva {(icon.Icon == null ? "vacía" : $"{icon.Icon.Width}x{icon.Icon.Height}")} (pid {pid})");
+            }
+        }
+
+        /// <summary>
+        /// Quita los iconos cuya ventana ya no existe (Explorer lo hace al pasar el ratón por encima).
+        /// NotifyIcon.RemoveIfInvalid hace lo mismo, pero no es público en ManagedShell.
+        /// </summary>
+        private void RemoveOrphanIcons()
+        {
+            var trayIcons = _notificationArea?.TrayIcons;
+            if (trayIcons == null) return;
+
+            foreach (var icon in trayIcons.Where(i => i.HWnd != IntPtr.Zero && !NativeMethods.IsWindow(i.HWnd)).ToList())
+            {
+                trayIcons.Remove(icon);
+                DiagLog.Write($"[Bandeja] icono huérfano quitado '{icon.Title}'");
             }
         }
 
@@ -207,6 +228,7 @@ namespace WindowsBar.Services
 
         public void Dispose()
         {
+            _orphanTimer.Stop();
             if (_notificationArea?.TrayIcons != null)
                 _notificationArea.TrayIcons.CollectionChanged -= OnTrayIconsChanged;
             foreach (var icon in _watched) icon.PropertyChanged -= OnIconPropertyChanged;
