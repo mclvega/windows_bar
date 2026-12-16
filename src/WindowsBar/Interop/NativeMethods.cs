@@ -109,6 +109,10 @@ namespace WindowsBar.Interop
         public static extern short GetAsyncKeyState(int vKey);
 
         public const int VK_LBUTTON = 0x01;
+        public const int VK_RBUTTON = 0x02;
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT point);
 
         /// <summary>Clase de ventana de los menús emergentes Win32 (TrackPopupMenu).</summary>
         public const string MenuWindowClass = "#32768";

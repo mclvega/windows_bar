@@ -28,6 +28,8 @@ namespace WindowsBar.Controls
             InitializeComponent();
             _dragHoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DragHoverDelayMs) };
             _dragHoverTimer.Tick += DragHoverTimer_Tick;
+            _dragWatchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DragWatchIntervalMs) };
+            _dragWatchTimer.Tick += DragWatchTimer_Tick;
         }
 
         private TaskbarWindow Host => Window.GetWindow(this) as TaskbarWindow;
@@ -187,6 +189,11 @@ namespace WindowsBar.Controls
         private const int DragHoverDelayMs = 500;
         private readonly DispatcherTimer _dragHoverTimer;
 
+        // DragLeave no siempre llega bien (movimientos rápidos, Esc, soltar fuera): mientras dura el
+        // arrastre sobre el botón se comprueba el cursor real para no dejar el aviso abierto.
+        private const int DragWatchIntervalMs = 100;
+        private readonly DispatcherTimer _dragWatchTimer;
+
         /// <summary>Rutas de los archivos o carpetas arrastrados, o null si lo arrastrado no son archivos.</summary>
         internal static string[] DroppedPaths(IDataObject data) =>
             data?.GetDataPresent(DataFormats.FileDrop) == true && data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths
@@ -206,6 +213,7 @@ namespace WindowsBar.Controls
                 DropHint.IsOpen = true;
             }
             if (_group.IsRunning && !_dragHoverTimer.IsEnabled) _dragHoverTimer.Start();
+            if (!_dragWatchTimer.IsEnabled) _dragWatchTimer.Start();
         }
 
         private void AppButton_DragOver(object sender, DragEventArgs e) => UpdateDragFeedback(e);
@@ -213,8 +221,8 @@ namespace WindowsBar.Controls
         private void AppButton_DragLeave(object sender, DragEventArgs e)
         {
             // Al pasar entre los elementos internos del botón también llega DragLeave: solo cuenta salir de él.
-            Point p = e.GetPosition(AppButton);
-            if (p.X >= 0 && p.Y >= 0 && p.X < AppButton.ActualWidth && p.Y < AppButton.ActualHeight) return;
+            // Se usa el cursor real: la posición del evento puede quedar atrasada al moverse rápido.
+            if (IsCursorOverButton()) return;
             EndDragHover();
             Preview?.HoverLeave();
         }
@@ -251,9 +259,27 @@ namespace WindowsBar.Controls
             }
         }
 
+        private void DragWatchTimer_Tick(object sender, EventArgs e)
+        {
+            bool mouseDown = (Interop.NativeMethods.GetAsyncKeyState(Interop.NativeMethods.VK_LBUTTON) & 0x8000) != 0
+                          || (Interop.NativeMethods.GetAsyncKeyState(Interop.NativeMethods.VK_RBUTTON) & 0x8000) != 0;
+            if (mouseDown && IsCursorOverButton()) return;
+            EndDragHover();
+        }
+
+        /// <summary>Si el cursor (posición real, no la del evento) está sobre el botón.</summary>
+        private bool IsCursorOverButton()
+        {
+            if (!AppButton.IsVisible || PresentationSource.FromVisual(AppButton) == null) return false;
+            if (!Interop.NativeMethods.GetCursorPos(out var pt)) return false;
+            Point p = AppButton.PointFromScreen(new Point(pt.X, pt.Y));
+            return p.X >= 0 && p.Y >= 0 && p.X < AppButton.ActualWidth && p.Y < AppButton.ActualHeight;
+        }
+
         private void EndDragHover()
         {
             _dragHoverTimer.Stop();
+            _dragWatchTimer.Stop();
             DropHint.IsOpen = false;
         }
         #endregion
