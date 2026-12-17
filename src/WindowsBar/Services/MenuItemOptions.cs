@@ -4,10 +4,8 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using WindowsBar.Views;
 
 namespace WindowsBar.Services
 {
@@ -19,10 +17,15 @@ namespace WindowsBar.Services
     {
         private static readonly ConditionalWeakTable<MenuItem, Func<IEnumerable<MenuItem>>> Options = new();
 
+        /// <summary>Opciones con el submenú relleno por nosotros (se vacía al cerrarse).</summary>
+        private static readonly ConditionalWeakTable<MenuItem, object> Populated = new();
+
         public static void Register()
         {
             EventManager.RegisterClassHandler(typeof(MenuItem), UIElement.PreviewMouseRightButtonUpEvent,
                 new MouseButtonEventHandler(MenuItem_PreviewMouseRightButtonUp));
+            EventManager.RegisterClassHandler(typeof(MenuItem), MenuItem.SubmenuClosedEvent,
+                new RoutedEventHandler(MenuItem_SubmenuClosed));
         }
 
         /// <summary>Opciones que muestra el clic derecho sobre <paramref name="item"/> (se construyen al abrirlas).</summary>
@@ -35,25 +38,28 @@ namespace WindowsBar.Services
             e.Handled = true;
 
             if (!Options.TryGetValue(item, out var build)) return;
+            if (item.IsSubmenuOpen) return;
+            if (Populated.TryGetValue(item, out _)) item.Items.Clear();
             var items = build().Where(i => i != null).ToList();
             if (items.Count == 0) return;
 
-            var parent = ParentMenu(item);
-            var target = parent?.PlacementTarget as UIElement;
-            var host = target != null ? Window.GetWindow(target) as TaskbarWindow : null;
-            if (parent != null) parent.IsOpen = false;
-
+            // Como submenú de la propia opción: forma parte del mismo menú, que sigue abierto.
+            foreach (var option in items) item.Items.Add(option);
+            Populated.AddOrUpdate(item, null);
             DiagLog.Write($"[Menú] clic derecho sobre '{item.Header}' → {items.Count} opción(es)");
-            var menu = new ContextMenu { PlacementTarget = target, Placement = PlacementMode.MousePoint };
-            foreach (var option in items) menu.Items.Add(option);
-
-            // ManagedShell no conoce este menú: mientras esté abierto la barra no se oculta.
-            if (host != null)
+            item.Dispatcher.BeginInvoke(new Action(() =>
             {
-                menu.Opened += (_, _) => host.PopupOpened();
-                menu.Closed += (_, _) => host.PopupClosed();
-            }
-            menu.IsOpen = true;
+                item.Focus();
+                item.IsSubmenuOpen = true;
+            }), System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        /// <summary>Al cerrarse sus opciones, la opción vuelve a ser normal (el clic izquierdo la ejecuta).</summary>
+        private static void MenuItem_SubmenuClosed(object sender, RoutedEventArgs e)
+        {
+            if (sender is not MenuItem item || e.OriginalSource != item || !Populated.TryGetValue(item, out _)) return;
+            Populated.Remove(item);
+            item.Dispatcher.BeginInvoke(new Action(() => { if (!item.IsSubmenuOpen) item.Items.Clear(); }));
         }
 
         /// <summary>Opción de menú más cercana al elemento pulsado.</summary>
@@ -64,14 +70,6 @@ namespace WindowsBar.Services
                     ? VisualTreeHelper.GetParent(source)
                     : LogicalTreeHelper.GetParent(source);
             return source as MenuItem;
-        }
-
-        /// <summary>Menú contextual que contiene la opción (también desde un submenú).</summary>
-        private static ContextMenu ParentMenu(MenuItem item)
-        {
-            DependencyObject current = item;
-            while (current != null && current is not ContextMenu) current = LogicalTreeHelper.GetParent(current);
-            return current as ContextMenu;
         }
     }
 }

@@ -170,6 +170,8 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
+                                    <ContentPresenter ContentSource="Icon" Width="16" Height="16"
+                                                      HorizontalAlignment="Left" VerticalAlignment="Center" />
                                     <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True"
                                                       VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2" Style="{StaticResource Glyph}" FontSize="10" Text="&#xE76C;" />
