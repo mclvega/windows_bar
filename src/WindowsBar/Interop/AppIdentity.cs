@@ -172,6 +172,53 @@ namespace WindowsBar.Interop
             return System.IO.File.Exists(path) ? path : null;
         }
 
+        /// <summary>
+        /// Carpeta de instalación del paquete de una app de la Store ("familia!App"), p. ej.
+        /// "C:\Program Files\WindowsApps\Claude_19.9903.1.0_x64__pzs8sxrjxfjjc", o null.
+        /// </summary>
+        public static string GetPackageInstallPath(string aumid)
+        {
+            if (!IsPackaged(aumid)) return null;
+            string family = aumid.Substring(0, aumid.IndexOf('!'));
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                uint count = 0, length = 0;
+                if (GetPackagesByPackageFamily(family, ref count, null, ref length, IntPtr.Zero) != ERROR_INSUFFICIENT_BUFFER || count == 0)
+                    return null;
+
+                var names = new IntPtr[count];
+                buffer = Marshal.AllocHGlobal((int)length * 2);
+                if (GetPackagesByPackageFamily(family, ref count, names, ref length, buffer) != 0) return null;
+
+                foreach (var name in names)
+                {
+                    string fullName = Marshal.PtrToStringUni(name);
+                    uint pathLength = 0;
+                    if (GetPackagePathByFullName(fullName, ref pathLength, null) != ERROR_INSUFFICIENT_BUFFER) continue;
+                    var path = new StringBuilder((int)pathLength);
+                    if (GetPackagePathByFullName(fullName, ref pathLength, path) == 0 && System.IO.Directory.Exists(path.ToString()))
+                        return path.ToString();
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+            }
+            return null;
+        }
+
+        private const int ERROR_INSUFFICIENT_BUFFER = 122;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetPackagesByPackageFamily(string packageFamilyName, ref uint count, [Out] IntPtr[] packageFullNames, ref uint bufferLength, IntPtr buffer);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetPackagePathByFullName(string packageFullName, ref uint pathLength, StringBuilder path);
+
         private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
         [DllImport("kernel32.dll")]

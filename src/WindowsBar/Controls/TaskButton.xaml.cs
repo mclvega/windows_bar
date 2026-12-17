@@ -409,6 +409,38 @@ namespace WindowsBar.Controls
                 else pins.PinTask(task);
             };
             yield return item;
+            yield return LocationOption(task.Path);
+        }
+
+        /// <summary>"Abrir ubicación del archivo", en todos los submenús; desactivada si no se sabe dónde está.</summary>
+        private static MenuItem LocationOption(string path)
+        {
+            bool known = !string.IsNullOrEmpty(path) && (System.IO.File.Exists(path) || System.IO.Directory.Exists(path));
+            var location = new MenuItem { Header = "Abrir ubicación del archivo", Icon = Glyph("\uE838"), IsEnabled = known };
+            location.Click += (_, _) => ShellCommands.OpenFileLocation(path);
+            return location;
+        }
+
+        /// <summary>
+        /// Archivo o carpeta de la app: su .exe; en las de la Store, el ejecutable de su ventana abierta
+        /// (dentro del paquete) o, cerrada, la carpeta del paquete.
+        /// </summary>
+        private static string AppLocation(TaskGroup group, string exe)
+        {
+            if (exe != null && !exe.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) return exe;
+
+            var window = group.Windows.FirstOrDefault();
+            string aumid = Interop.AppIdentity.IsPackaged(group.Pin?.Aumid) ? group.Pin.Aumid
+                : window != null ? Interop.AppIdentity.GetAumid(window) : null;
+            if (!Interop.AppIdentity.IsPackaged(aumid)) return null;
+
+            string running = null;
+            try { running = window?.WinFileName; } catch { }
+            string package = Interop.AppIdentity.GetPackageInstallPath(aumid);
+            // La ventana puede ser de un anfitrión (ApplicationFrameHost): solo vale si está dentro del paquete.
+            if (running != null && package != null && running.StartsWith(package, StringComparison.OrdinalIgnoreCase))
+                return running;
+            return package;
         }
 
         /// <summary>Opciones del clic derecho sobre la entrada con el nombre de la app, como en Windows 11.</summary>
@@ -422,9 +454,10 @@ namespace WindowsBar.Controls
             open.Click += (_, _) => Launch();
             yield return open;
 
-            // Las apps empaquetadas no tienen un .exe accesible: ni administrador ni ubicación.
+            // Las apps empaquetadas no tienen un .exe que ejecutar como administrador.
             string exe = ShellCommands.OpenWithTarget(group);
-            if (exe != null && !exe.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(exe))
+            bool hasExe = exe != null && !exe.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(exe);
+            if (hasExe)
             {
                 var admin = new MenuItem { Header = "Ejecutar como administrador", Icon = Glyph("\uE7EF") };
                 admin.Click += (_, _) =>
@@ -433,11 +466,9 @@ namespace WindowsBar.Controls
                     ShellCommands.Launch(exe, group.LaunchArguments, host, "runas");
                 };
                 yield return admin;
-
-                var location = new MenuItem { Header = "Abrir ubicación del archivo", Icon = Glyph("\uE838") };
-                location.Click += (_, _) => ShellCommands.Open("explorer.exe", $"/select,\"{exe}\"");
-                yield return location;
             }
+
+            yield return LocationOption(AppLocation(group, hasExe ? exe : null));
 
             var pins = App.Services.Pins;
             if (group.IsPinned)

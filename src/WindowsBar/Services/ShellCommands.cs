@@ -153,6 +153,16 @@ namespace WindowsBar.Services
 
         private const string AppsFolderPrefix = @"shell:AppsFolder\";
 
+        /// <summary>Abre el Explorador en la ubicación: con el archivo seleccionado, o la carpeta indicada.</summary>
+        public static void OpenFileLocation(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            DiagLog.Write($"[Ubicación] {path}");
+            if (File.Exists(path)) Open("explorer.exe", $"/select,\"{path}\"");
+            else if (Directory.Exists(path)) Open("explorer.exe", $"\"{path}\"");
+            else DiagLog.Write($"[Ubicación] ERROR: no existe {path}");
+        }
+
         public static void Open(string target, string args = "")
         {
             try
