@@ -36,7 +36,25 @@ namespace WindowsBar.Services
                 _settings.Save();
             }
 
-            if (RepairPackagedPins()) _settings.Save();
+            if (RepairPackagedPins() | RepairTaskPins()) _settings.Save();
+        }
+
+        /// <summary>
+        /// Anclajes de tareas de la versión 1.4.0, sin ejecutable de destino: se les pone su .exe para que
+        /// agrupen sus ventanas (p. ej. las de incógnito en su botón).
+        /// </summary>
+        private bool RepairTaskPins()
+        {
+            bool changed = false;
+            foreach (var pin in _settings.Data.PinnedApps)
+            {
+                if (!string.IsNullOrEmpty(pin.TargetPath) || !string.IsNullOrEmpty(pin.Aumid)
+                    || pin.LaunchPath?.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) != true) continue;
+                pin.TargetPath = pin.LaunchPath;
+                DiagLog.Write($"[Anclar] '{pin.Name}' recibe su ejecutable: {pin.TargetPath}");
+                changed = true;
+            }
+            return changed;
         }
 
         /// <summary>
@@ -99,11 +117,28 @@ namespace WindowsBar.Services
 
         public PinnedApp FindMatch(ApplicationWindow window)
         {
+            // Una ventana privada va primero a un anclaje privado (p. ej. "Nueva ventana de incógnito").
+            if (PrivateWindowDetector.IsPrivate(window))
+            {
+                var privatePin = Apps.FirstOrDefault(p => IsPrivatePin(p) && Matches(p, window));
+                if (privatePin != null) return privatePin;
+            }
             return Apps.FirstOrDefault(p => Matches(p, window));
         }
 
+        private static readonly string[] PrivateArguments = { "--incognito", "--inprivate", "-private-window", "-private" };
+
+        /// <summary>Anclaje que abre una ventana privada (incógnito, InPrivate, navegación privada).</summary>
+        public static bool IsPrivatePin(PinnedApp pin) =>
+            !string.IsNullOrEmpty(pin.Arguments)
+            && pin.Arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Any(a => PrivateArguments.Contains(a, StringComparer.OrdinalIgnoreCase));
+
         public static bool Matches(PinnedApp pin, ApplicationWindow window)
         {
+            // Un anclaje privado solo agrupa ventanas privadas.
+            if (IsPrivatePin(pin) && !PrivateWindowDetector.IsPrivate(window)) return false;
+
             string windowAumid = AppIdentity.GetAumid(window);
             string windowPath = SafeGet(() => window.WinFileName);
 
@@ -212,14 +247,12 @@ namespace WindowsBar.Services
 
         /// <summary>Anclaje de una tarea de lista de saltos (mismo ejecutable y argumentos), o null.</summary>
         public PinnedApp FindTaskPin(JumpTask task) =>
-            Apps.FirstOrDefault(p => string.IsNullOrEmpty(p.TargetPath) && string.IsNullOrEmpty(p.Aumid)
-                                     && JumpListReader.SamePath(p.LaunchPath, task.Path)
+            Apps.FirstOrDefault(p => JumpListReader.SamePath(p.LaunchPath, task.Path)
                                      && string.Equals(p.Arguments ?? "", task.Arguments ?? "", StringComparison.Ordinal));
 
         /// <summary>
         /// Ancla una tarea de la lista de saltos (p. ej. "Nueva ventana de incógnito") como botón propio.
-        /// Sin AUMID ni ejecutable de destino no se empareja con ventanas: es solo un lanzador, y las
-        /// ventanas que abre se agrupan con su app.
+        /// Se empareja por el ejecutable, sin AUMID (las ventanas privadas declaran el mismo que las normales).
         /// </summary>
         public void PinTask(JumpTask task)
         {
@@ -229,6 +262,7 @@ namespace WindowsBar.Services
                 LaunchPath = task.Path,
                 Arguments = task.Arguments,
                 IconPath = task.IconPath ?? task.Path,
+                TargetPath = task.Path,
                 Name = task.Title
             });
             DiagLog.Write($"[Anclar] tarea '{task.Title}' → {task.Path} {task.Arguments}");

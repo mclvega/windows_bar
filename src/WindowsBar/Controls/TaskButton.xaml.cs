@@ -305,6 +305,7 @@ namespace WindowsBar.Controls
                 Icon = new Image { Source = _group.Icon, Width = 16, Height = 16 }
             };
             open.Click += (_, _) => Launch();
+            MenuItemOptions.Attach(open, AppOptions);
             Menu.Items.Add(open);
 
             var pins = App.Services.Pins;
@@ -381,12 +382,7 @@ namespace WindowsBar.Controls
                     Icon = new Image { Source = Interop.ShellItemHelper.GetIcon(task.IconPath ?? task.Path, 16), Width = 16, Height = 16 }
                 };
                 item.Click += (_, _) => LaunchTask(task);
-                item.PreviewMouseRightButtonUp += (_, e) =>
-                {
-                    // MenuItem trata el clic derecho como un clic: se sustituye por el menú de la tarea.
-                    e.Handled = true;
-                    ShowTaskMenu(task);
-                };
+                MenuItemOptions.Attach(item, () => TaskOptions(task));
                 Menu.Items.Add(item);
             }
             Menu.Items.Add(new Separator());
@@ -399,31 +395,64 @@ namespace WindowsBar.Controls
             ShellCommands.Launch(task.Path, task.Arguments, Host);
         }
 
-        private void ShowTaskMenu(Interop.JumpTask task)
+        /// <summary>Opciones del clic derecho sobre una tarea: anclarla como botón propio o desanclarla.</summary>
+        private static IEnumerable<MenuItem> TaskOptions(Interop.JumpTask task)
         {
             var pins = App.Services.Pins;
             var existing = pins.FindTaskPin(task);
             var item = existing != null
-                ? new MenuItem { Header = "Desanclar de la barra de tareas", Icon = Glyph("") }
-                : new MenuItem { Header = "Anclar a la barra de tareas", Icon = Glyph("") };
+                ? new MenuItem { Header = "Desanclar de la barra de tareas", Icon = Glyph("\uE77A") }
+                : new MenuItem { Header = "Anclar a la barra de tareas", Icon = Glyph("\uE718") };
             item.Click += (_, _) =>
             {
                 if (existing != null) pins.Unpin(existing);
                 else pins.PinTask(task);
             };
+            yield return item;
+        }
 
-            Menu.IsOpen = false;
-            var menu = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.MousePoint };
-            menu.Items.Add(item);
-
-            // El menú propio no lo conoce ManagedShell: mientras esté abierto la barra no se oculta.
+        /// <summary>Opciones del clic derecho sobre la entrada con el nombre de la app, como en Windows 11.</summary>
+        private IEnumerable<MenuItem> AppOptions()
+        {
+            if (_group == null) yield break;
+            var group = _group;
             var host = Host;
-            if (host != null)
+
+            var open = new MenuItem { Header = "Abrir", Icon = Glyph("\uE8A7") };
+            open.Click += (_, _) => Launch();
+            yield return open;
+
+            // Las apps empaquetadas no tienen un .exe accesible: ni administrador ni ubicación.
+            string exe = ShellCommands.OpenWithTarget(group);
+            if (exe != null && !exe.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(exe))
             {
-                menu.Opened += (_, _) => host.PopupOpened();
-                menu.Closed += (_, _) => host.PopupClosed();
+                var admin = new MenuItem { Header = "Ejecutar como administrador", Icon = Glyph("\uE7EF") };
+                admin.Click += (_, _) =>
+                {
+                    DiagLog.Write($"[Abrir] '{group.Name}' como administrador → {exe} {group.LaunchArguments}");
+                    ShellCommands.Launch(exe, group.LaunchArguments, host, "runas");
+                };
+                yield return admin;
+
+                var location = new MenuItem { Header = "Abrir ubicación del archivo", Icon = Glyph("\uE838") };
+                location.Click += (_, _) => ShellCommands.Open("explorer.exe", $"/select,\"{exe}\"");
+                yield return location;
             }
-            menu.IsOpen = true;
+
+            var pins = App.Services.Pins;
+            if (group.IsPinned)
+            {
+                var unpin = new MenuItem { Header = "Desanclar de la barra de tareas", Icon = Glyph("\uE77A") };
+                unpin.Click += (_, _) => pins.Unpin(group.Pin);
+                yield return unpin;
+            }
+            else if (group.IsRunning)
+            {
+                var pin = new MenuItem { Header = "Anclar a la barra de tareas", Icon = Glyph("\uE718") };
+                var window = group.Windows[0];
+                pin.Click += (_, _) => pins.Pin(window);
+                yield return pin;
+            }
         }
 
         // Procesos que nunca se finalizan desde la barra: el shell (todas las carpetas y el escritorio)
