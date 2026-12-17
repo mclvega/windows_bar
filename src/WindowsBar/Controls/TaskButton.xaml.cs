@@ -422,8 +422,8 @@ namespace WindowsBar.Controls
         }
 
         /// <summary>
-        /// Archivo o carpeta de la app: su .exe; en las de la Store, el ejecutable de su ventana abierta
-        /// (dentro del paquete) o, cerrada, la carpeta del paquete.
+        /// Archivo o carpeta de la app: su .exe; en las de la Store, el ejecutable que declara su paquete
+        /// (o el de su ventana abierta, o la carpeta del paquete si no se encuentra).
         /// </summary>
         private static string AppLocation(TaskGroup group, string exe)
         {
@@ -433,6 +433,10 @@ namespace WindowsBar.Controls
             string aumid = Interop.AppIdentity.IsPackaged(group.Pin?.Aumid) ? group.Pin.Aumid
                 : window != null ? Interop.AppIdentity.GetAumid(window) : null;
             if (!Interop.AppIdentity.IsPackaged(aumid)) return null;
+
+            // El ejecutable que declara el paquete, con la app abierta o cerrada.
+            string declared = Interop.AppIdentity.GetPackageExecutable(aumid);
+            if (declared != null) return declared;
 
             string running = null;
             try { running = window?.WinFileName; } catch { }

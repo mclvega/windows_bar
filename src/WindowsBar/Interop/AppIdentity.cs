@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using ManagedShell.WindowsTasks;
@@ -209,6 +210,31 @@ namespace WindowsBar.Interop
                 if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
             }
             return null;
+        }
+
+        /// <summary>
+        /// Ejecutable que el paquete declara para la app ("familia!Claude" → "...\app\Claude.exe"),
+        /// leído de su AppxManifest.xml, o null.
+        /// </summary>
+        public static string GetPackageExecutable(string aumid)
+        {
+            string folder = GetPackageInstallPath(aumid);
+            if (folder == null) return null;
+            string appId = aumid.Substring(aumid.IndexOf('!') + 1);
+            try
+            {
+                var manifest = System.Xml.Linq.XDocument.Load(System.IO.Path.Combine(folder, "AppxManifest.xml"));
+                var app = manifest.Descendants().FirstOrDefault(e => e.Name.LocalName == "Application"
+                    && string.Equals((string)e.Attribute("Id"), appId, StringComparison.OrdinalIgnoreCase));
+                string executable = (string)app?.Attribute("Executable");
+                if (string.IsNullOrEmpty(executable)) return null;
+                string path = System.IO.Path.Combine(folder, executable);
+                return System.IO.File.Exists(path) ? path : null;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private const int ERROR_INSUFFICIENT_BUFFER = 122;
