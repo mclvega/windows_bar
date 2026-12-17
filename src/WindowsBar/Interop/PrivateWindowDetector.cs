@@ -88,7 +88,8 @@ namespace WindowsBar.Interop
                 var child = walker.GetFirstChild(AutomationElement.FromHandle(hwnd));
                 while (child != null)
                 {
-                    if (child.Current.ClassName == ChromiumRootView)
+                    // Chrome y Edge: "BrowserRootView"; Brave: "BraveBrowserRootView".
+                    if (child.Current.ClassName?.EndsWith(ChromiumRootView, StringComparison.Ordinal) == true)
                         return ChromiumPrivate.IsMatch(child.Current.Name ?? "");
                     child = walker.GetNextSibling(child);
                 }

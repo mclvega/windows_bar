@@ -20,10 +20,15 @@ namespace WindowsBar.Services
         /// <summary>Opciones con el submenú relleno por nosotros (se vacía al cerrarse).</summary>
         private static readonly ConditionalWeakTable<MenuItem, object> Populated = new();
 
+        /// <summary>Entrada a la que pertenece cada opción (WPF lanza el clic cuando el submenú ya se cerró).</summary>
+        private static readonly ConditionalWeakTable<MenuItem, MenuItem> OptionOwner = new();
+
         public static void Register()
         {
             EventManager.RegisterClassHandler(typeof(MenuItem), UIElement.PreviewMouseRightButtonUpEvent,
                 new MouseButtonEventHandler(MenuItem_PreviewMouseRightButtonUp));
+            EventManager.RegisterClassHandler(typeof(MenuItem), MenuItem.ClickEvent,
+                new RoutedEventHandler(MenuItem_Click));
             EventManager.RegisterClassHandler(typeof(MenuItem), MenuItem.SubmenuClosedEvent,
                 new RoutedEventHandler(MenuItem_SubmenuClosed));
         }
@@ -44,7 +49,11 @@ namespace WindowsBar.Services
             if (items.Count == 0) return;
 
             // Como submenú de la propia opción: forma parte del mismo menú, que sigue abierto.
-            foreach (var option in items) item.Items.Add(option);
+            foreach (var option in items)
+            {
+                OptionOwner.AddOrUpdate(option, item);
+                item.Items.Add(option);
+            }
             Populated.AddOrUpdate(item, null);
             DiagLog.Write($"[Menú] clic derecho sobre '{item.Header}' → {items.Count} opción(es)");
             item.Dispatcher.BeginInvoke(new Action(() =>
@@ -52,6 +61,17 @@ namespace WindowsBar.Services
                 item.Focus();
                 item.IsSubmenuOpen = true;
             }), System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        /// <summary>
+        /// El clic en una de sus opciones sube hasta la opción que las muestra: se detiene ahí para que
+        /// esta no se ejecute también (p. ej. "Anclar" no debe abrir además la tarea).
+        /// </summary>
+        private static void MenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is MenuItem item && e.OriginalSource is MenuItem option && option != item
+                && OptionOwner.TryGetValue(option, out var owner) && owner == item)
+                e.Handled = true;
         }
 
         /// <summary>Al cerrarse sus opciones, la opción vuelve a ser normal (el clic izquierdo la ejecuta).</summary>
