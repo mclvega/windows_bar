@@ -21,8 +21,12 @@ namespace WindowsBar.Services
         /// <summary>Mientras dura, un cierre de menú lo provoca nuestro clic repetido: no se repite otra vez.</summary>
         private static readonly TimeSpan ReplayGuard = TimeSpan.FromMilliseconds(500);
 
+        /// <summary>Margen tras soltar el botón para que WPF procese el clic real.</summary>
+        private static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(200);
+
         private static DispatcherTimer _releaseTimer;
         private static DateTime _waitingSince;
+        private static DateTime? _releasedAt;
         private static DateTime _ignoreUntil;
         private static int _openMenus;
 
@@ -42,6 +46,7 @@ namespace WindowsBar.Services
             if (DateTime.Now < _ignoreUntil || !IsRightButtonDown() || !IsCursorOverBar()) return;
 
             _waitingSince = DateTime.Now;
+            _releasedAt = null;
             if (_releaseTimer == null)
             {
                 _releaseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
@@ -54,14 +59,26 @@ namespace WindowsBar.Services
         {
             if (IsRightButtonDown())
             {
+                _releasedAt = null;
                 if (DateTime.Now - _waitingSince > ReleaseTimeout) _releaseTimer.Stop();
                 return;
             }
 
-            _releaseTimer.Stop();
-            // Si WPF ya abrió un menú con ese clic, o el cursor salió de la barra, no se repite.
-            if (_openMenus > 0 || !IsCursorOverBar()) return;
+            // A veces WPF sí abre el menú con el clic real, pero un poco después de soltar el botón:
+            // se le da tiempo, o el clic repetido caería sobre una opción del menú y la ejecutaría.
+            _releasedAt ??= DateTime.Now;
+            if (DateTime.Now - _releasedAt.Value < SettleDelay) return;
 
+            _releaseTimer.Stop();
+            _releasedAt = null;
+            // Si WPF ya abrió un menú con ese clic, o el cursor salió de la barra, no se repite.
+            if (_openMenus > 0 || !IsCursorOverBar())
+            {
+                DiagLog.Write($"[Menú] clic derecho con menú abierto: no se repite (menús abiertos={_openMenus})");
+                return;
+            }
+
+            DiagLog.Write("[Menú] clic derecho con menú abierto: WPF lo descartó → se repite");
             _ignoreUntil = DateTime.Now + ReplayGuard;
             SendRightClick();
         }
