@@ -49,6 +49,7 @@ namespace WindowsBar
                 settings.Save();
             StartupService.EnsureConsistent(settings.Data.StartWithWindows);
 
+            ContextMenuReclick.Register();
             Services = new AppServices(shellManager, settings);
             Services.WindowManager.Start();
             // Tras abrir las barras ManagedShell ya conoce las ventanas existentes: esas no se maximizan.
