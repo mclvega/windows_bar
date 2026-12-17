@@ -383,6 +383,52 @@ namespace WindowsBar.Interop
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
         public static extern int SHLoadIndirectString(string pszSource, StringBuilder pszOutBuf, int cchOutBuf, IntPtr ppvReserved);
 
+        // ---------- Accesos directos serializados (tareas de las listas de saltos) ----------
+        public static readonly PROPERTYKEY PKEY_Title = new PROPERTYKEY
+        {
+            fmtid = new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9"),
+            pid = 2
+        };
+
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        public class CShellLink { }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IShellLinkW
+        {
+            [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+            [PreserveSig] int GetIDList(out IntPtr ppidl);
+            [PreserveSig] int SetIDList(IntPtr pidl);
+            [PreserveSig] int GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cch);
+            [PreserveSig] int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+            [PreserveSig] int GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cch);
+            [PreserveSig] int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+            [PreserveSig] int GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cch);
+            [PreserveSig] int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+            [PreserveSig] int GetHotkey(out ushort pwHotkey);
+            [PreserveSig] int SetHotkey(ushort wHotkey);
+            [PreserveSig] int GetShowCmd(out int piShowCmd);
+            [PreserveSig] int SetShowCmd(int iShowCmd);
+            [PreserveSig] int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cch, out int piIcon);
+            [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+            [PreserveSig] int SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+            [PreserveSig] int Resolve(IntPtr hwnd, uint fFlags);
+            [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+        }
+
+        [ComImport, Guid("00000109-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IPersistStream
+        {
+            [PreserveSig] int GetClassID(out Guid pClassID);
+            [PreserveSig] int IsDirty();
+            [PreserveSig] int Load(System.Runtime.InteropServices.ComTypes.IStream pStm);
+            [PreserveSig] int Save(System.Runtime.InteropServices.ComTypes.IStream pStm, bool fClearDirty);
+            [PreserveSig] int GetSizeMax(out long pcbSize);
+        }
+
+        [DllImport("shlwapi.dll", EntryPoint = "#12")]
+        public static extern System.Runtime.InteropServices.ComTypes.IStream SHCreateMemStream(byte[] pInit, uint cbInit);
+
         public static readonly Guid IID_IPropertyStore =new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
         public static readonly Guid IID_IShellItemImageFactory = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
 

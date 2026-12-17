@@ -210,6 +210,31 @@ namespace WindowsBar.Services
             Commit();
         }
 
+        /// <summary>Anclaje de una tarea de lista de saltos (mismo ejecutable y argumentos), o null.</summary>
+        public PinnedApp FindTaskPin(JumpTask task) =>
+            Apps.FirstOrDefault(p => string.IsNullOrEmpty(p.TargetPath) && string.IsNullOrEmpty(p.Aumid)
+                                     && JumpListReader.SamePath(p.LaunchPath, task.Path)
+                                     && string.Equals(p.Arguments ?? "", task.Arguments ?? "", StringComparison.Ordinal));
+
+        /// <summary>
+        /// Ancla una tarea de la lista de saltos (p. ej. "Nueva ventana de incógnito") como botón propio.
+        /// Sin AUMID ni ejecutable de destino no se empareja con ventanas: es solo un lanzador, y las
+        /// ventanas que abre se agrupan con su app.
+        /// </summary>
+        public void PinTask(JumpTask task)
+        {
+            if (FindTaskPin(task) != null) return;
+            _settings.Data.PinnedApps.Add(new PinnedApp
+            {
+                LaunchPath = task.Path,
+                Arguments = task.Arguments,
+                IconPath = task.IconPath ?? task.Path,
+                Name = task.Title
+            });
+            DiagLog.Write($"[Anclar] tarea '{task.Title}' → {task.Path} {task.Arguments}");
+            Commit();
+        }
+
         public void Unpin(PinnedApp pin)
         {
             if (_settings.Data.PinnedApps.Remove(pin)) Commit();

@@ -297,6 +297,8 @@ namespace WindowsBar.Controls
             Menu.Items.Clear();
             Menu.Placement = PlacementMode.Top;
 
+            AddJumpTasks();
+
             var open = new MenuItem
             {
                 Header = _group.Name,
@@ -360,6 +362,68 @@ namespace WindowsBar.Controls
                 endTask.Click += (_, _) => EndTask(processIds);
                 Menu.Items.Add(endTask);
             }
+        }
+
+        /// <summary>
+        /// Tareas de la lista de saltos de la app (p. ej. "Nueva ventana de incógnito"), arriba del menú
+        /// como en Windows 11. Clic: la abre. Clic derecho: menú para anclarla como botón propio.
+        /// </summary>
+        private void AddJumpTasks()
+        {
+            var tasks = Interop.JumpListReader.GetTasks(ShellCommands.OpenWithTarget(_group));
+            if (tasks.Count == 0) return;
+
+            foreach (var task in tasks)
+            {
+                var item = new MenuItem
+                {
+                    Header = task.Title,
+                    Icon = new Image { Source = Interop.ShellItemHelper.GetIcon(task.IconPath ?? task.Path, 16), Width = 16, Height = 16 }
+                };
+                item.Click += (_, _) => LaunchTask(task);
+                item.PreviewMouseRightButtonUp += (_, e) =>
+                {
+                    // MenuItem trata el clic derecho como un clic: se sustituye por el menú de la tarea.
+                    e.Handled = true;
+                    ShowTaskMenu(task);
+                };
+                Menu.Items.Add(item);
+            }
+            Menu.Items.Add(new Separator());
+        }
+
+        private void LaunchTask(Interop.JumpTask task)
+        {
+            DiagLog.Write($"[Tareas] '{task.Title}' → {task.Path} {task.Arguments} (monitor {Host?.Screen.DeviceName})");
+            App.Services.LaunchPlacer.Expect(_group, Host);
+            ShellCommands.Launch(task.Path, task.Arguments, Host);
+        }
+
+        private void ShowTaskMenu(Interop.JumpTask task)
+        {
+            var pins = App.Services.Pins;
+            var existing = pins.FindTaskPin(task);
+            var item = existing != null
+                ? new MenuItem { Header = "Desanclar de la barra de tareas", Icon = Glyph("") }
+                : new MenuItem { Header = "Anclar a la barra de tareas", Icon = Glyph("") };
+            item.Click += (_, _) =>
+            {
+                if (existing != null) pins.Unpin(existing);
+                else pins.PinTask(task);
+            };
+
+            Menu.IsOpen = false;
+            var menu = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.MousePoint };
+            menu.Items.Add(item);
+
+            // El menú propio no lo conoce ManagedShell: mientras esté abierto la barra no se oculta.
+            var host = Host;
+            if (host != null)
+            {
+                menu.Opened += (_, _) => host.PopupOpened();
+                menu.Closed += (_, _) => host.PopupClosed();
+            }
+            menu.IsOpen = true;
         }
 
         // Procesos que nunca se finalizan desde la barra: el shell (todas las carpetas y el escritorio)

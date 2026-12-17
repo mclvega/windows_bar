@@ -114,7 +114,7 @@ namespace WindowsBar.Interop
             }
         }
 
-        private static string GetString(NativeMethods.IPropertyStore store, NativeMethods.PROPERTYKEY key)
+        internal static string GetString(NativeMethods.IPropertyStore store, NativeMethods.PROPERTYKEY key)
         {
             if (store.GetValue(ref key, out var pv) != 0) return null;
             try
@@ -152,7 +152,7 @@ namespace WindowsBar.Interop
         }
 
         /// <summary>Nombres tipo "@recurso" se resuelven con Windows; el resto se devuelve tal cual.</summary>
-        private static string ResolveIndirect(string text)
+        internal static string ResolveIndirect(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return null;
             if (!text.StartsWith("@")) return text;
@@ -162,7 +162,7 @@ namespace WindowsBar.Interop
         }
 
         /// <summary>"C:\x\perfil.ico,0" → "C:\x\perfil.ico" (solo si el archivo existe).</summary>
-        private static string StripIconIndex(string resource)
+        internal static string StripIconIndex(string resource)
         {
             if (string.IsNullOrWhiteSpace(resource)) return null;
             string path = resource.Trim().Trim('"');
