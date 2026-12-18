@@ -4,10 +4,15 @@ import os
 
 from gi.repository import Gio, GLib, GObject, Gtk, Wnck
 
-from .util import (Debouncer, app_info, event_time, gicon_available, launch, log, menu_item,
+from .util import (Debouncer, app_info, event_time, fold, gicon_available, launch, log, menu_item,
                    popup_menu, set_pixbuf, spawn)
 
 ICON_SIZE = 24
+
+
+def _normalize(text):
+    """Solo letras y números, sin tildes ni mayúsculas: «Windows (192.168.31.99)» → «windows1921683199»."""
+    return "".join(c for c in fold(text) if c.isalnum())
 
 
 class AppIndex:
@@ -101,18 +106,36 @@ class TaskModel(GObject.Object):
         self.queue_changed()
 
     def _track(self, w):
-        for sig in ("name-changed", "icon-changed", "state-changed", "geometry-changed"):
+        for sig in ("icon-changed", "state-changed", "geometry-changed"):
             w.connect(sig, self.queue_changed)
+        # El título puede decidir a qué acceso directo pertenece la ventana: se vuelve a identificar.
+        w.connect("name-changed", self._on_class_changed)
         w.connect("class-changed", self._on_class_changed)
 
     def _on_class_changed(self, w):
         self._identity.pop(w.get_xid(), None)
         self.queue_changed()
 
+    def _shortcut_for_title(self, w, app):
+        """Acceso directo anclado que abre otra app (p. ej. una conexión de Remmina) y se reconoce
+        por el título de la ventana: ese acceso, y no la app genérica, se queda con la ventana."""
+        title = _normalize(w.get_name())
+        if not title:
+            return None
+        for desktop_id in self.settings.pinned_apps:
+            info = app_info(desktop_id)
+            if info is None or info.get_startup_wm_class() or (app is not None and info.get_id() == app.get_id()):
+                continue
+            name = _normalize(info.get_display_name())
+            if len(name) >= 4 and title.startswith(name):
+                return info
+        return None
+
     def identify(self, w):
         xid = w.get_xid()
         if xid not in self._identity:
             app = self.index.lookup(w.get_class_group_name(), w.get_class_instance_name(), w.get_pid())
+            app = self._shortcut_for_title(w, app) or app
             if app is not None:
                 key = app.get_id()
             else:
