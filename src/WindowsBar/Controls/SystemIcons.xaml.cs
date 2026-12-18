@@ -13,7 +13,7 @@ namespace WindowsBar.Controls
             DataContext = App.Services;
         }
 
-        private void RemoteDisconnect_Click(object sender, RoutedEventArgs e) => App.Services.RemoteSession.Disconnect();
+        private void RemoteMinimize_Click(object sender, RoutedEventArgs e) => App.Services.RemoteSession.MinimizeClient();
 
         private void Microphone_Click(object sender, RoutedEventArgs e) => ShellCommands.MicrophonePrivacySettings();
 
