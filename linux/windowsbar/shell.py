@@ -13,7 +13,7 @@ import sys
 from gi.repository import Gio, GLib
 
 from .settings import CONFIG_HOME
-from .util import PACKAGE_DIR, log, run, spawn
+from .util import PACKAGE_DIR, die_with_parent, log, run, spawn
 
 SHORTCUTS_CHANNEL = "xfce4-keyboard-shortcuts"
 SUPER_PROP = "/commands/custom/Super_L"
@@ -125,7 +125,8 @@ class SnWatcher:
         env = dict(os.environ, XDG_CURRENT_DESKTOP="X-Cinnamon")
         try:
             self.proc = subprocess.Popen([paths[0]], env=env, stdin=subprocess.DEVNULL,
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                         preexec_fn=die_with_parent)
         except OSError as e:
             log.warning("No se pudo arrancar xapp-sn-watcher: %s", e)
         return False

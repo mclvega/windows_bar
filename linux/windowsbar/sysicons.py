@@ -1,11 +1,14 @@
 """Iconos del sistema (red, volumen, batería, micrófono) y panel de ajustes rápidos."""
 
+import glob
+import os
 import re
+import subprocess
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
 from .flyout import Flyout
-from .util import C_ENV, Debouncer, have, icon_image, log, run, spawn
+from .util import C_ENV, Debouncer, die_with_parent, have, icon_image, log, run, spawn
 
 try:
     from gi.repository import NM
@@ -35,27 +38,39 @@ class VolumeBackend(GObject.Object):
             self._subscribe()
 
     def _subscribe(self):
-        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE)
-        launcher.setenv("LC_ALL", "C", True)
+        # pactl subscribe vive tanto como la barra: muere con ella aunque se cierre de golpe.
         try:
-            self._proc = launcher.spawnv(["pactl", "subscribe"])
-        except GLib.Error as e:
-            log.warning("pactl subscribe: %s", e.message)
+            self._proc = subprocess.Popen(["pactl", "subscribe"], stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                          env=C_ENV, preexec_fn=die_with_parent)
+        except OSError as e:
+            log.warning("pactl subscribe: %s", e)
             return
-        self._stream = Gio.DataInputStream.new(self._proc.get_stdout_pipe())
-        self._stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_line)
+        channel = GLib.IOChannel.unix_new(self._proc.stdout.fileno())
+        GLib.io_add_watch(channel, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP,
+                          self._on_output)
 
-    def _on_line(self, stream, result):
-        try:
-            line, _ = stream.read_line_finish_utf8(result)
-        except GLib.Error:
-            line = None
-        if line is None:  # pactl terminó (p. ej. se reinició PipeWire): reintentar
+    def _on_output(self, _channel, condition):
+        data = os.read(self._proc.stdout.fileno(), 4096) if condition & GLib.IOCondition.IN else b""
+        if not data:  # pactl terminó (p. ej. se reinició PipeWire): reintentar
+            self.stop()
             GLib.timeout_add_seconds(3, lambda: self._subscribe() and False)
-            return
-        if any(k in line for k in ("sink", "server", "source-output")):
+            return False
+        text = data.decode(errors="replace")
+        if any(k in text for k in ("sink", "server", "source-output")):
             self._refresh_soon()
-        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_line)
+        return True
+
+    def stop(self):
+        if self._proc is not None:
+            if self._proc.poll() is None:
+                self._proc.terminate()
+                try:
+                    self._proc.wait(1)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
+            self._proc.stdout.close()
+            self._proc = None
 
     def refresh(self):
         out = run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"])
@@ -88,6 +103,70 @@ class VolumeBackend(GObject.Object):
 
     def description(self):
         return "Volumen: silenciado" if self.muted else f"Volumen: {self.volume} %"
+
+
+class BrightnessBackend:
+    """Brillo de la pantalla interna. Se lee de /sys/class/backlight y se cambia con el ayudante
+    del gestor de energía de Xfce (polkit lo permite sin contraseña en la sesión activa)."""
+
+    HELPER = "/usr/sbin/xfpm-power-backlight-helper"
+    MIN_PERCENT = 5  # nunca dejar la pantalla en negro
+
+    def __init__(self):
+        self.device = None
+        for path in sorted(glob.glob("/sys/class/backlight/*")):
+            if os.path.exists(os.path.join(path, "max_brightness")):
+                self.device = path
+                break
+        self.setter = None
+        if os.access(self.HELPER, os.X_OK) and have("pkexec"):
+            self.setter = lambda v: ["pkexec", self.HELPER, "--set-brightness", str(v)]
+        elif have("brightnessctl"):
+            self.setter = lambda v: ["brightnessctl", "-q", "set", str(v)]
+        self._proc = None
+        self._pending = None
+
+    @property
+    def available(self):
+        return self.device is not None and self.setter is not None
+
+    def _read(self, name):
+        try:
+            with open(os.path.join(self.device, name)) as f:
+                return int(f.read().strip())
+        except (OSError, ValueError):
+            return 0
+
+    def percent(self):
+        maximum = self._read("max_brightness")
+        return round(self._read("brightness") * 100 / maximum) if maximum else 0
+
+    def set_percent(self, percent):
+        maximum = self._read("max_brightness")
+        if not maximum:
+            return
+        percent = max(self.MIN_PERCENT, min(100, percent))
+        self._pending = max(1, round(percent * maximum / 100))
+        self._apply()
+
+    def _apply(self):
+        # Mientras se arrastra el control solo se aplica el último valor: un proceso cada vez.
+        if self._proc is not None or self._pending is None:
+            return
+        value, self._pending = self._pending, None
+        try:
+            self._proc = subprocess.Popen(self.setter(value), stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            log.warning("No se pudo cambiar el brillo: %s", e)
+            return
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, self._proc.pid, self._done)
+
+    def _done(self, _pid, _status):
+        if self._proc is not None:
+            self._proc.poll()  # recoge el estado para que no quede un proceso zombi
+        self._proc = None
+        self._apply()
 
 
 class NetworkBackend(GObject.Object):
@@ -300,6 +379,20 @@ class QuickSettings(Flyout):
             tiles.pack_start(b, True, True, 0)
         self.body.pack_start(tiles, False, False, 0)
 
+        # Brillo (encima del volumen, como en Windows 11)
+        brow = Gtk.Box(spacing=8)
+        brow.pack_start(icon_image("display-brightness-symbolic", 16), False, False, 0)
+        self.bright_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,
+                                                     BrightnessBackend.MIN_PERCENT, 100, 1)
+        self.bright_scale.set_draw_value(False)
+        self.bright_scale.connect("value-changed", self._on_brightness)
+        self.bright_label = Gtk.Label(label="0")
+        self.bright_label.set_width_chars(3)
+        brow.pack_start(self.bright_scale, True, True, 0)
+        brow.pack_start(self.bright_label, False, False, 0)
+        self.bright_row = brow
+        self.body.pack_start(brow, False, False, 0)
+
         # Volumen
         vrow = Gtk.Box(spacing=8)
         self.mute_btn = Gtk.Button()
@@ -361,6 +454,12 @@ class QuickSettings(Flyout):
         self._updating = True
         self.wifi_tile.set_active(a.network.wifi_enabled())
         self.wifi_tile.set_visible(a.network.available)
+        # El brillo puede haber cambiado con las teclas del portátil: se relee al abrir.
+        self.bright_row.set_visible(a.brightness.available)
+        if a.brightness.available:
+            percent = a.brightness.percent()
+            self.bright_scale.set_value(percent)
+            self.bright_label.set_text(str(percent))
         self.vol_row.set_visible(a.volume.available)
         self.scale.set_value(a.volume.volume)
         self.vol_label.set_text(str(a.volume.volume))
@@ -374,6 +473,12 @@ class QuickSettings(Flyout):
         if not self._updating:
             self.app.volume.set_volume(scale.get_value())
             self.vol_label.set_text(str(int(scale.get_value())))
+
+    def _on_brightness(self, scale):
+        if not self._updating:
+            value = int(scale.get_value())
+            self.app.brightness.set_percent(value)
+            self.bright_label.set_text(str(value))
 
     def _on_wifi_toggled(self, btn):
         if not self._updating:

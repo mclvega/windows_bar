@@ -13,7 +13,7 @@ from .bar import Bar
 from .settings import Settings
 from .shell import NativeShell, sync_autostart
 from .startmenu import StartMenu
-from .sysicons import BatteryBackend, NetworkBackend, VolumeBackend
+from .sysicons import BatteryBackend, BrightnessBackend, NetworkBackend, VolumeBackend
 from .tasks import TaskModel
 from .tray import TrayManager
 from .util import PACKAGE_DIR, app_info, log
@@ -78,6 +78,7 @@ class WindowsBarApp(Gtk.Application):
         self.volume = VolumeBackend()
         self.network = NetworkBackend()
         self.battery = BatteryBackend()
+        self.brightness = BrightnessBackend()
         self.start_menu = StartMenu(self)
 
         self.shell = NativeShell(self.settings)
@@ -103,6 +104,7 @@ class WindowsBarApp(Gtk.Application):
     def do_shutdown(self):
         if self.started:
             self.shell.release()
+            self.volume.stop()
             for bar in self.bars:
                 bar.destroy()
             self.bars = []

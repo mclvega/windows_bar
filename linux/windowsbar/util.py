@@ -16,6 +16,14 @@ PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
 C_ENV = dict(os.environ, LC_ALL="C")
 
 
+def die_with_parent():
+    """preexec_fn: el hijo recibe SIGTERM si WindowsBar termina, aunque sea de golpe."""
+    import ctypes
+    import signal
+    PR_SET_PDEATHSIG = 1
+    ctypes.CDLL("libc.so.6", use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+
+
 def spawn(argv):
     """Lanza un programa desacoplado de WindowsBar (sigue vivo si la barra se cierra)."""
     try:
