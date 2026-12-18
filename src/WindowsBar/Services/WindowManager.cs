@@ -27,12 +27,22 @@ namespace WindowsBar.Services
         /// <summary>Margen en píxeles al comparar la ventana con el borde del monitor.</summary>
         private const int EdgeTolerance = 2;
 
+        /// <summary>RDP a veces cambia la resolución un par de segundos después de conectar: se vuelve a mirar.</summary>
+        private static readonly TimeSpan SessionRecheckDelay = TimeSpan.FromSeconds(3);
+
         private readonly AppServices _services;
         private readonly List<TaskbarWindow> _taskbars = new();
         private List<AppBarScreen> _screens = new();
         private DispatcherTimer _displayTimer;
         private DispatcherTimer _verifyTimer;
+        private DispatcherTimer _sessionRecheckTimer;
         private int _repairAttempts;
+
+        // Con la sesión bloqueada o desconectada WPF no dibuja ni anima: las barras abiertas en ese
+        // estado pueden quedarse a medio inicializar y se recrean al desbloquear.
+        private bool _sessionLocked;
+        private bool _openedWhileLocked;
+        private bool _forceReopen;
 
         // Ajustes con los que se abrieron las barras: si cambian hay que reabrirlas.
         private bool _openedAllMonitors;
@@ -52,6 +62,8 @@ namespace WindowsBar.Services
             _displayTimer.Stop();
             _verifyTimer = new DispatcherTimer(VerifyDelay, DispatcherPriority.Background, VerifyTimer_Tick, dispatcher);
             _verifyTimer.Stop();
+            _sessionRecheckTimer = new DispatcherTimer(SessionRecheckDelay, DispatcherPriority.Normal, SessionRecheckTimer_Tick, dispatcher);
+            _sessionRecheckTimer.Stop();
 
             _services.ShellManager.ExplorerHelper.HideExplorerTaskbar = true;
             OpenTaskbars();
@@ -82,15 +94,51 @@ namespace WindowsBar.Services
         /// <summary>Al reconectar o desbloquear la sesión cambian las pantallas (sobre todo por RDP).</summary>
         private void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
         {
-            if (e.Reason is not (SessionSwitchReason.RemoteConnect or SessionSwitchReason.ConsoleConnect
-                                 or SessionSwitchReason.SessionUnlock))
-                return;
+            _displayTimer?.Dispatcher.BeginInvoke(new Action(() => HandleSessionSwitch(e.Reason)));
+        }
 
-            _displayTimer?.Dispatcher.BeginInvoke(new Action(() =>
+        private void HandleSessionSwitch(SessionSwitchReason reason)
+        {
+            switch (reason)
             {
-                DiagLog.Write($"[Sesión] {e.Reason} → se revisan las barras");
-                NotifyDisplayChange();
-            }));
+                case SessionSwitchReason.SessionLock:
+                case SessionSwitchReason.RemoteDisconnect:
+                case SessionSwitchReason.ConsoleDisconnect:
+                    _sessionLocked = true;
+                    DiagLog.Write($"[Sesión] {reason} → sesión bloqueada");
+                    return;
+
+                case SessionSwitchReason.SessionUnlock:
+                    _sessionLocked = false;
+                    if (_openedWhileLocked)
+                    {
+                        _forceReopen = true;
+                        DiagLog.Write("[Sesión] SessionUnlock → barras abiertas con la sesión bloqueada: se recrean");
+                    }
+                    else
+                    {
+                        DiagLog.Write("[Sesión] SessionUnlock → se revisan las barras");
+                    }
+                    break;
+
+                case SessionSwitchReason.RemoteConnect:
+                case SessionSwitchReason.ConsoleConnect:
+                    DiagLog.Write($"[Sesión] {reason} → se revisan las barras");
+                    break;
+
+                default:
+                    return;
+            }
+
+            NotifyDisplayChange();
+            _sessionRecheckTimer?.Stop();
+            _sessionRecheckTimer?.Start();
+        }
+
+        private void SessionRecheckTimer_Tick(object sender, EventArgs e)
+        {
+            _sessionRecheckTimer.Stop();
+            NotifyDisplayChange();
         }
 
         private void DisplayTimer_Tick(object sender, EventArgs e)
@@ -109,7 +157,14 @@ namespace WindowsBar.Services
             {
                 DiagLog.Write($"[Pantallas] cambio: {Describe(_screens)} → {Describe(current)}");
                 _repairAttempts = 0;
-                ReopenTaskbars();
+                _forceReopen = false;
+                ReopenTaskbars(current);
+            }
+            else if (_forceReopen && !_sessionLocked)
+            {
+                _forceReopen = false;
+                _repairAttempts = 0;
+                ReopenTaskbars(current);
             }
             else
             {
@@ -126,20 +181,28 @@ namespace WindowsBar.Services
             ReopenTaskbars();
         }
 
-        public void ReopenTaskbars()
+        public void ReopenTaskbars() => ReopenTaskbars(null);
+
+        private void ReopenTaskbars(List<AppBarScreen> screens)
         {
             CloseTaskbars();
-            OpenTaskbars();
+            OpenTaskbars(screens);
         }
 
-        private void OpenTaskbars()
+        /// <param name="screens">Pantallas ya leídas (las que motivaron el cambio); null para leerlas ahora.</param>
+        private void OpenTaskbars(List<AppBarScreen> screens = null)
         {
             var s = _services.Settings.Data;
             _openedAllMonitors = s.ShowOnAllMonitors;
             _openedAutoHide = s.AutoHide;
+            _openedWhileLocked = _sessionLocked;
 
-            ResetWinFormsScreenCache();
-            _screens = AppBarScreen.FromAllScreens();
+            if (screens == null)
+            {
+                ResetWinFormsScreenCache();
+                screens = AppBarScreen.FromAllScreens();
+            }
+            _screens = screens;
             var targets = s.ShowOnAllMonitors ? _screens : _screens.Where(x => x.Primary).ToList();
             var mode = s.AutoHide ? AppBarMode.AutoHide : AppBarMode.Normal;
 
@@ -150,7 +213,7 @@ namespace WindowsBar.Services
                 _taskbars.Add(bar);
             }
 
-            DiagLog.Write($"[Pantallas] barras abiertas: {Describe(targets)}");
+            DiagLog.Write($"[Pantallas] barras abiertas: {Describe(targets)}{(_sessionLocked ? " (sesión bloqueada)" : "")}");
             ScheduleVerify();
         }
 
@@ -184,6 +247,17 @@ namespace WindowsBar.Services
         /// </summary>
         private void VerifyTaskbars()
         {
+            // Las pantallas pudieron cambiar mientras se abrían las barras: si es así, otra vuelta.
+            ResetWinFormsScreenCache();
+            if (HaveDisplaysChanged(AppBarScreen.FromAllScreens()))
+            {
+                NotifyDisplayChange();
+                return;
+            }
+
+            // Con la sesión bloqueada la barra no se dibuja: se comprobará al desbloquear.
+            if (_sessionLocked) return;
+
             foreach (var bar in _taskbars)
             {
                 if (IsPlacedCorrectly(bar, out string detail)) continue;
@@ -219,11 +293,29 @@ namespace WindowsBar.Services
             var b = bar.Screen.Bounds;
             detail = $"visible={visible} rect=({r.Left},{r.Top},{r.Right},{r.Bottom}) monitor={b}";
 
-            return visible
-                   && Math.Abs(r.Left - b.Left) <= EdgeTolerance
-                   && Math.Abs(r.Right - b.Right) <= EdgeTolerance
-                   && Math.Abs(r.Bottom - b.Bottom) <= EdgeTolerance
-                   && r.Top > b.Top;
+            bool placed = visible
+                          && Math.Abs(r.Left - b.Left) <= EdgeTolerance
+                          && Math.Abs(r.Right - b.Right) <= EdgeTolerance
+                          && Math.Abs(r.Bottom - b.Bottom) <= EdgeTolerance
+                          && r.Top > b.Top;
+            if (!placed) return false;
+
+            // La ventana debe seguir en el monitor de su barra (no en uno que RDP ya retiró).
+            IntPtr hMonitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONULL);
+            if (hMonitor != bar.Screen.HMonitor)
+            {
+                detail += $" hmonitor={hMonitor} esperado={bar.Screen.HMonitor} {bar.AutoHideState}";
+                return false;
+            }
+
+            // En modo auto-ocultar debe estar encima de todo, salvo que ceda ante una pantalla completa real.
+            if (bar.AppBarMode == AppBarMode.AutoHide && !bar.Topmost && !bar.IsYieldingToFullScreen)
+            {
+                detail += $" {bar.AutoHideState}";
+                return false;
+            }
+
+            return true;
         }
 
         private bool HaveDisplaysChanged(List<AppBarScreen> current)
@@ -260,6 +352,7 @@ namespace WindowsBar.Services
             SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch;
             _services.Settings.Changed -= Settings_Changed;
             _displayTimer?.Stop();
+            _sessionRecheckTimer?.Stop();
             CloseTaskbars();
             _services.ShellManager.ExplorerHelper.HideExplorerTaskbar = false;
         }

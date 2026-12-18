@@ -66,7 +66,10 @@ namespace WindowsBar.Views
         /// </summary>
         private void EdgeWatcher_Tick(object sender, EventArgs e)
         {
-            if (!_isAutoHidden || !Topmost || Handle == IntPtr.Zero) return;
+            // También si la animación de ocultar se quedó a medias (p. ej. la barra se creó con la
+            // pantalla de bloqueo de RDP delante, donde WPF no anima): entonces _isAutoHidden sigue en false.
+            bool stuck = IsAutoHideStuck;
+            if ((!_isAutoHidden && !stuck) || !Topmost || Handle == IntPtr.Zero) return;
 
             var cursor = System.Windows.Forms.Cursor.Position;
             var bounds = Screen.Bounds;
@@ -74,8 +77,40 @@ namespace WindowsBar.Views
                                 && cursor.Y >= bounds.Bottom - 2 && cursor.Y < bounds.Bottom;
             if (!atBottomEdge) return;
 
+            if (stuck && DateTime.Now - _lastStuckLog > TimeSpan.FromSeconds(10))
+            {
+                _lastStuckLog = DateTime.Now;
+                DiagLog.Write($"[Auto-ocultar] {Screen.DeviceName}: animación de ocultar atascada → se muestra la barra al llegar el ratón al borde");
+            }
+
+            _hideAnimationStart = null;
             WindowHelper.ShowWindowTopMost(Handle);
             PeekDuringAutoHide(1500);
+        }
+
+        /// <summary>Margen tras el que una animación de ocultar que no terminó se da por atascada.</summary>
+        private static readonly TimeSpan StuckAnimationDelay = TimeSpan.FromSeconds(1.5);
+
+        private DateTime? _hideAnimationStart;
+        private DateTime _lastStuckLog;
+
+        /// <summary>Empezó a ocultarse y la animación no ha terminado tras un margen razonable.</summary>
+        public bool IsAutoHideStuck =>
+            _hideAnimationStart is DateTime start && DateTime.Now - start > StuckAnimationDelay;
+
+        /// <summary>Estado de auto-ocultar para el diagnóstico.</summary>
+        public string AutoHideState =>
+            $"topmost={Topmost} autoHidden={_isAutoHidden} atascada={IsAutoHideStuck} fullscreen={_yieldingToFullScreen}";
+
+        /// <summary>La barra cedió ante una app a pantalla completa real (no es Topmost a propósito).</summary>
+        public bool IsYieldingToFullScreen => _yieldingToFullScreen;
+
+        private bool _yieldingToFullScreen;
+
+        protected override void OnAutoHideAnimationBegin(bool isHiding)
+        {
+            base.OnAutoHideAnimationBegin(isHiding);
+            _hideAnimationStart = isHiding ? DateTime.Now : null;
         }
 
         private int _openPopups;
@@ -165,6 +200,7 @@ namespace WindowsBar.Views
         protected override void OnAutoHideAnimationComplete(bool isHiding)
         {
             base.OnAutoHideAnimationComplete(isHiding);
+            _hideAnimationStart = null;
             _isAutoHidden = isHiding;
             if (isHiding) ResetBlockedState();
         }
@@ -327,7 +363,14 @@ namespace WindowsBar.Views
             }
 
             DiagLog.Write($"[Auto-ocultar] {Screen.DeviceName}: pantalla completa '{app.title}' → la barra cede");
+            _yieldingToFullScreen = true;
             base.OnFullScreenEnter(app);
+        }
+
+        protected override void OnFullScreenLeave()
+        {
+            _yieldingToFullScreen = false;
+            base.OnFullScreenLeave();
         }
         #endregion
 

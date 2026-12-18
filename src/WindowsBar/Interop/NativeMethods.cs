@@ -61,6 +61,8 @@ namespace WindowsBar.Interop
         [DllImport("user32.dll")]
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
+        public const uint MONITOR_DEFAULTTONULL = 0;
+
         [DllImport("user32.dll")]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
