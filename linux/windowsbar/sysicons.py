@@ -285,10 +285,7 @@ class QuickSettings(Flyout):
         tiles = Gtk.Box(spacing=8, homogeneous=True)
         self.wifi_tile = Gtk.ToggleButton()
         self.wifi_tile.get_style_context().add_class("tile")
-        wbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        wbox.pack_start(icon_image("network-wireless-symbolic", 16), False, False, 0)
-        wbox.pack_start(Gtk.Label(label="Wi-Fi"), False, False, 0)
-        self.wifi_tile.add(wbox)
+        self.wifi_tile.add(self._tile_content("network-wireless-symbolic", "Wi-Fi"))
         self.wifi_tile.connect("toggled", self._on_wifi_toggled)
         tiles.pack_start(self.wifi_tile, True, True, 0)
         for label, icon, cmd in (("Red", "preferences-system-network-symbolic", ["nm-connection-editor"]),
@@ -298,10 +295,7 @@ class QuickSettings(Flyout):
                 continue
             b = Gtk.Button()
             b.get_style_context().add_class("tile")
-            vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            vb.pack_start(icon_image(icon, 16), False, False, 0)
-            vb.pack_start(Gtk.Label(label=label), False, False, 0)
-            b.add(vb)
+            b.add(self._tile_content(icon, label))
             b.connect("clicked", lambda _b, c=cmd: (self.close_flyout(), spawn(c)))
             tiles.pack_start(b, True, True, 0)
         self.body.pack_start(tiles, False, False, 0)
@@ -346,6 +340,18 @@ class QuickSettings(Flyout):
         handlers = [(b, b.connect("changed", lambda *_: self.get_visible() and self.refresh()))
                     for b in (app.network, app.volume, app.battery)]
         self.connect("destroy", lambda *_: [b.disconnect(h) for b, h in handlers])
+
+    @staticmethod
+    def _tile_content(icon, label):
+        """Icono y texto de un mosaico, centrados juntos en ambos ejes."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_halign(Gtk.Align.CENTER)
+        box.set_valign(Gtk.Align.CENTER)
+        image = icon_image(icon, 16)
+        image.set_halign(Gtk.Align.CENTER)
+        box.pack_start(image, False, False, 0)
+        box.pack_start(Gtk.Label(label=label), False, False, 0)
+        return box
 
     def before_show(self):
         self.refresh()
