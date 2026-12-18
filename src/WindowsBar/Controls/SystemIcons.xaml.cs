@@ -13,6 +13,8 @@ namespace WindowsBar.Controls
             DataContext = App.Services;
         }
 
+        private void RemoteDisconnect_Click(object sender, RoutedEventArgs e) => App.Services.RemoteSession.Disconnect();
+
         private void Microphone_Click(object sender, RoutedEventArgs e) => ShellCommands.MicrophonePrivacySettings();
 
         private void Language_Click(object sender, RoutedEventArgs e) => ShellCommands.SwitchInputLanguage(Window.GetWindow(this) as WindowsBar.Views.TaskbarWindow);

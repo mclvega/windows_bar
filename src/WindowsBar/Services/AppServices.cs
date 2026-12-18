@@ -16,6 +16,7 @@ namespace WindowsBar.Services
         public PowerService Power { get; }
         public InputLanguageService InputLanguage { get; }
         public MicUsageService Microphone { get; }
+        public RemoteSessionService RemoteSession { get; }
         public ClockService Clock { get; }
         public WindowManager WindowManager { get; }
         public LaunchPlacer LaunchPlacer { get; }
@@ -34,6 +35,7 @@ namespace WindowsBar.Services
             Power = new PowerService(dispatcher);
             InputLanguage = new InputLanguageService(dispatcher, settings);
             Microphone = new MicUsageService(dispatcher);
+            RemoteSession = new RemoteSessionService(dispatcher);
             Clock = new ClockService(dispatcher, settings);
             WindowManager = new WindowManager(this);
             LaunchPlacer = new LaunchPlacer(shellManager.Tasks, dispatcher);
@@ -51,6 +53,7 @@ namespace WindowsBar.Services
             Power.Dispose();
             InputLanguage.Dispose();
             Microphone.Dispose();
+            RemoteSession.Dispose();
             Clock.Dispose();
             ShellManager.Dispose();
         }

@@ -63,6 +63,18 @@ namespace WindowsBar.Interop
 
         public const uint MONITOR_DEFAULTTONULL = 0;
 
+        // ---------- Escritorio remoto ----------
+        public const int SM_REMOTESESSION = 0x1000;
+
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int index);
+
+        public static readonly IntPtr WTS_CURRENT_SERVER_HANDLE = IntPtr.Zero;
+        public const int WTS_CURRENT_SESSION = -1;
+
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        public static extern bool WTSDisconnectSession(IntPtr server, int sessionId, bool wait);
+
         [DllImport("user32.dll")]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 

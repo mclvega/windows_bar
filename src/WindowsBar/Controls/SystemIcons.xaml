@@ -3,6 +3,13 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <StackPanel Orientation="Horizontal">
 
+        <!-- Desconectar la sesión de escritorio remoto (solo en sesiones remotas) -->
+        <Button Style="{StaticResource BarButton}" Width="32" Height="40" Margin="1,0"
+                ToolTip="Desconectar sesión remota" Click="RemoteDisconnect_Click"
+                Visibility="{Binding RemoteSession.IsRemote, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Style="{StaticResource Glyph}" Text="&#xE8AF;" />
+        </Button>
+
         <!-- Micrófono en uso (indicador de privacidad) -->
         <Button Style="{StaticResource BarButton}" Width="32" Height="40" Margin="1,0"
                 ToolTip="{Binding Microphone.ToolTip}" Click="Microphone_Click"
