@@ -7,7 +7,7 @@
         <Button Style="{StaticResource BarButton}" Width="32" Height="40" Margin="1,0"
                 ToolTip="Minimizar escritorio remoto" Click="RemoteMinimize_Click"
                 Visibility="{Binding RemoteSession.IsRemote, Converter={StaticResource BoolToVisibility}}">
-            <TextBlock Style="{StaticResource Glyph}" Text="&#xE921;" />
+            <TextBlock Style="{StaticResource Glyph}" Text="&#xE8AF;" />
         </Button>
 
         <!-- Micrófono en uso (indicador de privacidad) -->
