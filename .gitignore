@@ -6,3 +6,7 @@ obj/
 publish/
 dist/
 .claude/
+
+# Python (versión Linux)
+__pycache__/
+*.pyc

@@ -1,0 +1,338 @@
+"""Apps ancladas y ventanas abiertas, agrupadas por aplicación (Wnck)."""
+
+import os
+
+from gi.repository import Gio, GLib, GObject, Gtk, Wnck
+
+from .util import (Debouncer, app_info, event_time, gicon_available, launch, log, menu_item,
+                   popup_menu, set_pixbuf, spawn)
+
+ICON_SIZE = 24
+
+
+class AppIndex:
+    """Empareja ventanas X11 con su archivo .desktop (WM_CLASS, id o ejecutable)."""
+
+    def __init__(self):
+        self._build()
+        self._monitor = Gio.AppInfoMonitor.get()
+        self._monitor.connect("changed", lambda *_: self._build())
+
+    def _build(self):
+        self.by_wmclass, self.by_id, self.by_last, self.by_exec = {}, {}, {}, {}
+        apps = [a for a in Gio.AppInfo.get_all() if isinstance(a, Gio.DesktopAppInfo)]
+        apps.sort(key=lambda a: not a.should_show())  # las visibles ganan
+        for a in apps:
+            base = (a.get_id() or "").removesuffix(".desktop").lower()
+            if wm := a.get_startup_wm_class():
+                self.by_wmclass.setdefault(wm.lower(), a)
+            if base:
+                self.by_id.setdefault(base, a)
+                self.by_last.setdefault(base.rsplit(".", 1)[-1], a)
+            if exe := a.get_executable():
+                self.by_exec.setdefault(os.path.basename(exe).lower(), a)
+
+    def lookup(self, res_class, res_name, pid):
+        keys = []
+        for k in (res_class, res_name):
+            if k:
+                k = k.lower()
+                keys += [k, k.replace(" ", "-")]
+        for table in (self.by_wmclass, self.by_id, self.by_last, self.by_exec):
+            for k in keys:
+                if k in table:
+                    return table[k]
+        if pid:
+            try:
+                exe = os.path.basename(os.readlink(f"/proc/{pid}/exe")).lower()
+            except OSError:
+                exe = None
+            if exe:
+                for table in (self.by_exec, self.by_id, self.by_last):
+                    if exe in table:
+                        return table[exe]
+        return None
+
+
+class TaskGroup:
+    __slots__ = ("key", "app", "windows", "pinned")
+
+    def __init__(self, key, app, pinned):
+        self.key = key
+        self.app = app
+        self.windows = []
+        self.pinned = pinned
+
+    @property
+    def name(self):
+        if self.app is not None:
+            return self.app.get_display_name()
+        if self.windows:
+            return self.windows[0].get_class_group_name() or self.windows[0].get_name()
+        return self.key
+
+
+class TaskModel(GObject.Object):
+    __gsignals__ = {"changed": (GObject.SignalFlags.RUN_FIRST, None, ())}
+
+    def __init__(self, settings):
+        super().__init__()
+        self.settings = settings
+        Wnck.set_client_type(Wnck.ClientType.PAGER)
+        Wnck.set_default_icon_size(48)
+        self.screen = Wnck.Screen.get_default()
+        self.screen.force_update()
+        self.index = AppIndex()
+        self._identity = {}  # xid -> (key, app)
+        self.queue_changed = Debouncer(60, lambda: self.emit("changed"))
+
+        for w in self.screen.get_windows():
+            self._track(w)
+        self.screen.connect("window-opened", self._on_opened)
+        self.screen.connect("window-closed", self._on_closed)
+        self.screen.connect("active-window-changed", self.queue_changed)
+
+    def _on_opened(self, _screen, w):
+        self._track(w)
+        self.queue_changed()
+
+    def _on_closed(self, _screen, w):
+        self._identity.pop(w.get_xid(), None)
+        self.queue_changed()
+
+    def _track(self, w):
+        for sig in ("name-changed", "icon-changed", "state-changed", "geometry-changed"):
+            w.connect(sig, self.queue_changed)
+        w.connect("class-changed", self._on_class_changed)
+
+    def _on_class_changed(self, w):
+        self._identity.pop(w.get_xid(), None)
+        self.queue_changed()
+
+    def identify(self, w):
+        xid = w.get_xid()
+        if xid not in self._identity:
+            app = self.index.lookup(w.get_class_group_name(), w.get_class_instance_name(), w.get_pid())
+            if app is not None:
+                key = app.get_id()
+            else:
+                key = "wm:" + (w.get_class_group_name() or w.get_name() or str(xid)).lower()
+            self._identity[xid] = (key, app)
+        return self._identity[xid]
+
+    @staticmethod
+    def is_task(w):
+        if w.is_skip_tasklist() or w.get_transient() is not None:
+            return False
+        return w.get_window_type() in (Wnck.WindowType.NORMAL, Wnck.WindowType.DIALOG,
+                                       Wnck.WindowType.UTILITY)
+
+    @staticmethod
+    def on_monitor(w, monitor):
+        x, y, width, height = w.get_geometry()
+        scale = monitor.get_scale_factor()
+        g = monitor.get_geometry()
+        cx, cy = (x + width / 2) / scale, (y + height / 2) / scale
+        return g.x <= cx < g.x + g.width and g.y <= cy < g.y + g.height
+
+    def groups(self, monitor=None):
+        groups = {}
+        for desktop_id in self.settings.pinned_apps:
+            app = app_info(desktop_id)
+            if app is not None:
+                groups[app.get_id()] = TaskGroup(app.get_id(), app, True)
+        for w in self.screen.get_windows():
+            if not self.is_task(w) or (monitor is not None and not self.on_monitor(w, monitor)):
+                continue
+            key, app = self.identify(w)
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = TaskGroup(key, app, False)
+            group.windows.append(w)
+        return list(groups.values())
+
+    # -- Anclajes --
+
+    def is_pinned(self, desktop_id):
+        return desktop_id in self.settings.pinned_apps
+
+    def set_pinned(self, desktop_id, pinned):
+        pins = self.settings.pinned_apps
+        if pinned and desktop_id not in pins:
+            pins.append(desktop_id)
+        elif not pinned and desktop_id in pins:
+            pins.remove(desktop_id)
+        self.settings.save()
+        self.queue_changed()
+
+
+def activate_window(w, timestamp):
+    ws = w.get_workspace()
+    if ws is not None and not w.is_pinned() and ws != w.get_screen().get_active_workspace():
+        ws.activate(timestamp)
+    w.activate(timestamp)
+
+
+class TaskList(Gtk.Box):
+    def __init__(self, app, bar):
+        super().__init__(spacing=0)
+        self.app = app
+        self.bar = bar
+        self.buttons = {}
+        handler = app.tasks.connect("changed", self.refresh)
+        self.connect("destroy", lambda *_: app.tasks.disconnect(handler))
+        self.refresh()
+
+    def refresh(self, *_):
+        model = self.app.tasks
+        monitor = None if self.app.settings.show_tasks_on_all_bars else self.bar.monitor
+        groups = model.groups(monitor)
+        active = model.screen.get_active_window()
+        keys = set()
+        for i, group in enumerate(groups):
+            button = self.buttons.get(group.key)
+            if button is None:
+                button = self.buttons[group.key] = TaskButton(self.app, self.bar)
+                self.pack_start(button, False, False, 0)
+                button.show_all()
+            button.update(group, active)
+            self.reorder_child(button, i)
+            keys.add(group.key)
+        for key in list(self.buttons):
+            if key not in keys:
+                self.buttons.pop(key).destroy()
+
+
+class TaskButton(Gtk.Button):
+    def __init__(self, app, bar):
+        super().__init__()
+        self.app = app
+        self.bar = bar
+        self.group = None
+        self._gicon_id = None
+        self.set_relief(Gtk.ReliefStyle.NONE)
+        self.get_style_context().add_class("task")
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.image = Gtk.Image()
+        self.image.set_valign(Gtk.Align.CENTER)
+        self.indicator = Gtk.Box()
+        self.indicator.get_style_context().add_class("indicator")
+        self.indicator.set_halign(Gtk.Align.CENTER)
+        box.pack_start(self.image, True, True, 0)
+        box.pack_end(self.indicator, False, False, 0)
+        self.add(box)
+
+        self.connect("clicked", self._on_clicked)
+        self.connect("button-press-event", self._on_press)
+        self.connect("button-release-event", self._on_release)
+
+    def update(self, group, active):
+        self.group = group
+        self._update_icon()
+        ctx = self.get_style_context()
+        wins = group.windows
+        for cls, on in (("running", bool(wins)), ("active", active in wins),
+                        ("urgent", any(w.needs_attention() for w in wins))):
+            (ctx.add_class if on else ctx.remove_class)(cls)
+        if len(wins) == 1 and wins[0].get_name():
+            self.set_tooltip_text(f"{group.name}\n{wins[0].get_name()}" if group.app else wins[0].get_name())
+        elif len(wins) > 1:
+            self.set_tooltip_text(f"{group.name} — {len(wins)} ventanas")
+        else:
+            self.set_tooltip_text(group.name)
+
+    def _update_icon(self):
+        app = self.group.app
+        gicon = app.get_icon() if app is not None else None
+        if gicon_available(gicon, ICON_SIZE):
+            if self._gicon_id != app.get_id():
+                self.image.set_from_gicon(gicon, Gtk.IconSize.LARGE_TOOLBAR)
+                self.image.set_pixel_size(ICON_SIZE)
+                self._gicon_id = app.get_id()
+            return
+        self._gicon_id = None
+        if self.group.windows:
+            set_pixbuf(self.image, self.group.windows[0].get_icon(), ICON_SIZE, self.get_scale_factor())
+        else:
+            self.image.set_from_icon_name("application-x-executable", Gtk.IconSize.LARGE_TOOLBAR)
+            self.image.set_pixel_size(ICON_SIZE)
+
+    # -- Acciones --
+
+    def launch_new(self):
+        g = self.group
+        if g.app is not None:
+            launch(g.app)
+        elif g.windows and g.windows[0].get_pid():
+            try:
+                with open(f"/proc/{g.windows[0].get_pid()}/cmdline", "rb") as f:
+                    argv = [a.decode() for a in f.read().split(b"\0") if a]
+                if argv:
+                    spawn(argv)
+            except OSError as e:
+                log.debug("No se pudo relanzar: %s", e)
+
+    def _on_clicked(self, _btn):
+        wins = self.group.windows
+        t = event_time(self)
+        if not wins:
+            self.launch_new()
+        elif len(wins) == 1:
+            w = wins[0]
+            if w.is_active() and not w.is_minimized():
+                w.minimize()
+            else:
+                activate_window(w, t)
+        else:
+            self._windows_menu(Gtk.get_current_event())
+
+    def _on_press(self, _btn, event):
+        if event.button == 3:
+            self._context_menu(event)
+            return True
+        return False
+
+    def _on_release(self, _btn, event):
+        if event.button == 2:
+            self.launch_new()
+            return True
+        return False
+
+    def _windows_menu(self, event):
+        menu = Gtk.Menu()
+        active = self.app.tasks.screen.get_active_window()
+        for w in self.group.windows:
+            title = w.get_name() or self.group.name
+            img = Gtk.Image()
+            set_pixbuf(img, w.get_mini_icon() or w.get_icon(), 16, self.get_scale_factor())
+            item = menu_item(("● " if w == active else "") + title,
+                             lambda w=w: activate_window(w, event_time(self)), icon=img)
+            menu.append(item)
+        popup_menu(menu, self, event, self.bar)
+
+    def _context_menu(self, event):
+        g = self.group
+        menu = Gtk.Menu()
+        if g.app is not None:
+            actions = g.app.list_actions()
+            for action in actions:
+                menu.append(menu_item(g.app.get_action_name(action),
+                                      lambda a=action: launch(g.app, action=a)))
+            if actions:
+                menu.append(Gtk.SeparatorMenuItem())
+            img = Gtk.Image.new_from_gicon(g.app.get_icon(), Gtk.IconSize.MENU) if g.app.get_icon() else None
+            menu.append(menu_item(g.app.get_display_name(), lambda: launch(g.app), icon=img))
+            desktop_id = g.app.get_id()
+            pinned = self.app.tasks.is_pinned(desktop_id)
+            menu.append(menu_item("Desanclar de la barra de tareas" if pinned else "Anclar a la barra de tareas",
+                                  lambda: self.app.tasks.set_pinned(desktop_id, not pinned),
+                                  icon="view-pin-symbolic"))
+        if g.windows:
+            def close_all():
+                t = event_time(self)
+                for w in list(g.windows):
+                    w.close(t)
+            menu.append(menu_item("Cerrar ventana" if len(g.windows) == 1 else "Cerrar todas las ventanas",
+                                  close_all, icon="window-close-symbolic"))
+        popup_menu(menu, self, event, self.bar)
