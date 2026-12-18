@@ -77,6 +77,15 @@ class Bar(Gtk.Window):
         self.connect("realize", lambda *_: self.apply_strut())
         self.connect("destroy", lambda *_: self._cancel_hide())
 
+        # Seguir la ventana activa para retirar del todo la barra oculta cuando esa
+        # ventana pasa a pantalla completa (y devolverla cuando sale).
+        self._active = None
+        self._active_handler = 0
+        screen = app.tasks.screen
+        screen_handler = screen.connect("active-window-changed", lambda *_: self._watch_active())
+        self.connect("destroy", lambda *_: (self._unwatch_active(), screen.disconnect(screen_handler)))
+        self._watch_active()
+
         self.place()
         self.show_all()
         if s.auto_hide:
@@ -94,9 +103,17 @@ class Bar(Gtk.Window):
 
     # -- Posición y espacio reservado --
 
+    def _visible_height(self):
+        """Píxeles de la barra a la vista: entera, una franja si está oculta, o nada si
+        está oculta y hay una ventana a pantalla completa (la franja le quitaría el ratón
+        en el borde inferior, p. ej. a la barra de un escritorio remoto)."""
+        if not self.hidden:
+            return self.height
+        return 0 if self._fullscreen_active() else HIDDEN_VISIBLE
+
     def place(self):
         g = self.monitor.get_geometry()
-        visible = HIDDEN_VISIBLE if self.hidden else self.height
+        visible = self._visible_height()
         self.set_size_request(g.width, self.height)
         self.resize(g.width, self.height)
         self.move(g.x, g.y + g.height - visible)
@@ -143,6 +160,30 @@ class Bar(Gtk.Window):
         w = self.app.tasks.screen.get_active_window()
         return w is not None and w.is_fullscreen() and self.app.tasks.on_monitor(w, self.monitor)
 
+    def _watch_active(self):
+        """Escucha los cambios de estado de la ventana activa (entrar o salir de pantalla completa)."""
+        self._unwatch_active()
+        w = self.app.tasks.screen.get_active_window()
+        if w is not None:
+            self._active = w
+            self._active_handler = w.connect("state-changed", lambda *_: self._sync_fullscreen())
+        self._sync_fullscreen()
+
+    def _unwatch_active(self):
+        if self._active is not None and self._active_handler:
+            try:
+                self._active.disconnect(self._active_handler)
+            except TypeError:
+                pass  # la ventana ya se cerró
+        self._active = None
+        self._active_handler = 0
+
+    def _sync_fullscreen(self):
+        if self.hidden:
+            self.place()  # retira o devuelve la franja según la ventana activa
+        elif self._fullscreen_active() and not self._pointer_inside():
+            self._schedule_hide(300)
+
     def _on_enter(self, _w, event):
         if event.detail != Gdk.NotifyType.INFERIOR:
             self._cancel_hide()
@@ -170,7 +211,7 @@ class Bar(Gtk.Window):
         seat = self.get_display().get_default_seat()
         _, x, y = seat.get_pointer().get_position()
         g = self.monitor.get_geometry()
-        top = g.y + g.height - (HIDDEN_VISIBLE if self.hidden else self.height)
+        top = g.y + g.height - self._visible_height()
         return g.x <= x < g.x + g.width and top <= y < g.y + g.height
 
     def _do_hide(self):
