@@ -134,3 +134,23 @@ src/WindowsBar/
 publish.ps1      Compila, instala y registra la app
 tools/           Utilidades (generación del icono)
 ```
+
+## Versión para Linux (Xfce)
+
+En [`linux/`](linux/) hay una versión nativa para **Xfce sobre X11** (probada en Linux Mint 27), escrita en
+Python con GTK 3 y Wnck. Mantiene el aspecto de Windows 11 y las mismas funciones: Inicio con búsqueda y apps
+ancladas, apps ancladas y abiertas agrupadas, bandeja con panel `^`, red, volumen, batería con porcentaje, aviso de
+micrófono, reloj con calendario, mostrar escritorio, varios monitores, ocultar automáticamente y alineación
+centrada o a la izquierda.
+
+```bash
+linux/install.sh     # instala en ~/.local/share/windowsbar, la arranca y la registra en el inicio de sesión
+linux/uninstall.sh   # la quita y devuelve el panel de Xfce y la tecla Super
+```
+
+Igual que en Windows, al arrancar cierra `xfce4-panel` y asigna la tecla Super a su menú Inicio, y guarda el estado
+anterior; al salir (o con `windowsbar --restore`) lo devuelve tal como estaba. Los iconos de bandeja llegan por XApp
+y, sin el panel de Xfce, a través de `xapp-sn-watcher`. Configuración en `~/.config/windowsbar/settings.json`, o con
+clic derecho en la barra → *Configuración de la barra de tareas*.
+
+Para desarrollo, sin tocar el escritorio: `cd linux && python3 -m windowsbar --keep-desktop`.
