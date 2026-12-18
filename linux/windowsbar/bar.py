@@ -29,7 +29,8 @@ class Bar(Gtk.Window):
         self.set_type_hint(Gdk.WindowTypeHint.DOCK)
         self.set_skip_taskbar_hint(True)
         self.set_skip_pager_hint(True)
-        self.set_keep_above(True)
+        # Sin «siempre encima»: el tipo dock ya queda sobre las ventanas normales y así
+        # las de pantalla completa (vídeo, escritorio remoto…) pueden taparla, como en Windows 11.
         self.stick()
         self.get_style_context().add_class("bar")
 
@@ -137,10 +138,16 @@ class Bar(Gtk.Window):
             self.hidden = False
             self.place()
 
+    def _fullscreen_active(self):
+        """Si la ventana activa está a pantalla completa en el monitor de esta barra."""
+        w = self.app.tasks.screen.get_active_window()
+        return w is not None and w.is_fullscreen() and self.app.tasks.on_monitor(w, self.monitor)
+
     def _on_enter(self, _w, event):
         if event.detail != Gdk.NotifyType.INFERIOR:
             self._cancel_hide()
-            self._reveal()
+            if not (self.hidden and self._fullscreen_active()):
+                self._reveal()
         return False
 
     def _on_leave(self, _w, event):
