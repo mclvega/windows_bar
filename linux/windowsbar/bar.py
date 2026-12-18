@@ -6,7 +6,7 @@ from .clock import Clock
 from .sysicons import MicIndicator, SystemIcons
 from .tasks import TaskList
 from .tray import TrayArea
-from .util import first_icon, have, icon_image, menu_item, popup_menu, run, spawn
+from .util import app_info, first_icon, have, icon_image, launch, menu_item, popup_menu, run, spawn
 
 BAR_HEIGHT = 48
 HIDDEN_VISIBLE = 2  # píxeles que quedan a la vista con la barra oculta
@@ -227,12 +227,24 @@ class Bar(Gtk.Window):
         screen = self.app.tasks.screen
         screen.toggle_showing_desktop(not screen.get_showing_desktop())
 
+    @staticmethod
+    def _task_manager():
+        """Acción para abrir el administrador de tareas: Mission Center si está instalado
+        (el más parecido al de Windows 11), si no el de XFCE; None si no hay ninguno."""
+        info = app_info("io.missioncenter.MissionCenter")
+        if info is not None:
+            return lambda: launch(info)
+        if have("xfce4-taskmanager"):
+            return lambda: spawn(["xfce4-taskmanager"])
+        return None
+
     def _on_press(self, _w, event):
         if event.button != 3:
             return False
         menu = Gtk.Menu()
-        if have("xfce4-taskmanager"):
-            menu.append(menu_item("Administrador de tareas", lambda: spawn(["xfce4-taskmanager"]),
+        task_manager = self._task_manager()
+        if task_manager:
+            menu.append(menu_item("Administrador de tareas", task_manager,
                                   icon="utilities-system-monitor-symbolic"))
         menu.append(menu_item("Configuración de la barra de tareas", self.app.show_settings,
                               icon="emblem-system-symbolic"))
