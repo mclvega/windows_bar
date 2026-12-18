@@ -163,6 +163,8 @@ class TrayOverflow(Flyout):
             child.destroy()
         for proxy in proxies:
             self.flow.add(TrayIcon(proxy, bar))
+        # El panel toma el ancho mínimo del FlowBox: sin esto quedaría una sola columna.
+        self.flow.set_min_children_per_line(max(1, min(len(proxies), 5)))
         self.flow.show_all()
 
 

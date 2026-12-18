@@ -75,6 +75,15 @@
     padding: 0 2px;
 }
 
+.tray-overflow {
+    padding: 8px;
+}
+
+.tray-overflow .trayicon {
+    min-width: 36px;
+    min-height: 36px;
+}
+
 .bar .sysicons {
     min-height: 40px;
     margin: 4px 2px;
