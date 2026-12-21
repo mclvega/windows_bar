@@ -273,9 +273,23 @@ class TaskList(Gtk.EventBox):
         self._start_animation()
         return False
 
+    def _contains_root_point(self, x_root, y_root):
+        """Si un punto de pantalla cae dentro del rectángulo de la fila de apps."""
+        window = self.get_window()
+        if window is None:
+            return False
+        alloc = self.get_allocation()
+        _, ox, oy = window.get_origin()
+        x, y = x_root - (ox + alloc.x), y_root - (oy + alloc.y)
+        return 0 <= x < alloc.width and 0 <= y < alloc.height
+
     def _on_leave(self, _widget, event):
-        # Pasar a un botón hijo también genera «leave»: solo cuenta salir de verdad de la fila.
-        if event.detail == Gdk.NotifyType.INFERIOR:
+        """Salida del ratón de la fila o de un botón (los botones la reenvían: GTK no propaga «leave»).
+
+        Las ventanas de entrada de los botones no son hijas de la del EventBox, así que pasar del hueco a un
+        botón (o de un botón a otro) también genera «leave»: solo cuenta si el puntero queda fuera de la fila.
+        """
+        if self._contains_root_point(event.x_root, event.y_root):
             return False
         for button in self._ordered_buttons():
             button.target_magnification = 1.0
@@ -346,6 +360,8 @@ class TaskButton(Gtk.Button):
         self.connect("clicked", self._on_clicked)
         self.connect("button-press-event", self._on_press)
         self.connect("button-release-event", self._on_release)
+        # GTK no propaga «leave» a los padres: se reenvía a TaskList para que sepa si el ratón salió de la fila.
+        self.connect("leave-notify-event", self._on_leave)
 
     def update(self, group, active):
         self.group = group
@@ -431,6 +447,13 @@ class TaskButton(Gtk.Button):
         if event.button == 2:
             self.launch_new()
             return True
+        return False
+
+    def _on_leave(self, _btn, event):
+        # False: el botón sigue haciendo lo suyo al salir el ratón (quitar el resaltado).
+        task_list = self.get_ancestor(TaskList)
+        if task_list is not None:
+            task_list._on_leave(task_list, event)
         return False
 
     def _windows_menu(self, event):
