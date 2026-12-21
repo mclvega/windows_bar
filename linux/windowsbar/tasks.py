@@ -501,12 +501,6 @@ class TaskButton(Gtk.Button):
         for cls, on in (("running", bool(wins)), ("active", active in wins),
                         ("urgent", any(w.needs_attention() for w in wins))):
             (ctx.add_class if on else ctx.remove_class)(cls)
-        if len(wins) == 1 and wins[0].get_name():
-            self.set_tooltip_text(f"{group.name}\n{wins[0].get_name()}" if group.app else wins[0].get_name())
-        elif len(wins) > 1:
-            self.set_tooltip_text(f"{group.name} — {len(wins)} ventanas")
-        else:
-            self.set_tooltip_text(group.name)
 
     def set_magnification(self, value):
         """Escala del icono (1 = normal): solo crece el icono; el botón no cambia de tamaño."""
