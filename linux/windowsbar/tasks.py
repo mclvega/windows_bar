@@ -488,6 +488,8 @@ class TaskButton(Gtk.Button):
         self.connect("clicked", self._on_clicked)
         self.connect("button-press-event", self._on_press)
         self.connect("button-release-event", self._on_release)
+        # Con el botón pulsado, GtkButton se queda el movimiento y no lo propaga a TaskList: se reenvía.
+        self.connect("motion-notify-event", self._on_motion)
         # GTK no propaga «leave» a los padres: se reenvía a TaskList para que sepa si el ratón salió de la fila.
         self.connect("leave-notify-event", self._on_leave)
 
@@ -591,6 +593,10 @@ class TaskButton(Gtk.Button):
             self.launch_new()
             return True
         return False
+
+    def _on_motion(self, _btn, event):
+        task_list = self.get_ancestor(TaskList)
+        return task_list is not None and task_list._drag_motion(event)
 
     def _clear_dragged(self):
         self.dragged = False
