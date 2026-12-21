@@ -327,6 +327,9 @@ class TaskButton(Gtk.Button):
         self.magnification = 1.0
         self.target_magnification = 1.0
         self._icon_size = ICON_SIZE
+        # La ventana de entrada propia del botón tapa la del EventBox de TaskList: sin esta máscara
+        # el movimiento del ratón no llega nunca a TaskList (que lo recibe por propagación).
+        self.add_events(Gdk.EventMask.POINTER_MOTION_MASK)
         self.set_relief(Gtk.ReliefStyle.NONE)
         self.get_style_context().add_class("task")
 
