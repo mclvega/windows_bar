@@ -140,8 +140,9 @@ tools/           Utilidades (generación del icono)
 En [`linux/`](linux/) hay una versión nativa para **Xfce sobre X11** (probada en Linux Mint 27), escrita en
 Python con GTK 3 y Wnck. Mantiene el aspecto de Windows 11 y las mismas funciones: Inicio con búsqueda y apps
 ancladas, apps ancladas y abiertas agrupadas, bandeja con panel `^`, red, volumen, batería con porcentaje, aviso de
-micrófono, reloj con calendario, mostrar escritorio, varios monitores, ocultar automáticamente y alineación
-centrada o a la izquierda.
+micrófono, reloj con calendario, mostrar escritorio, varios monitores, ocultar automáticamente, alineación
+centrada o a la izquierda y cambiar el orden de las apps arrastrando (clic derecho en la barra → *Cambiar el orden
+de las apps arrastrando*).
 
 ```bash
 linux/install.sh     # instala en ~/.local/share/windowsbar, la arranca y la registra en el inicio de sesión

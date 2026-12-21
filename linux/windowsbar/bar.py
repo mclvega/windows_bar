@@ -238,6 +238,10 @@ class Bar(Gtk.Window):
             return lambda: spawn(["xfce4-taskmanager"])
         return None
 
+    def _on_drag_to_reorder_toggled(self, item):
+        self.app.settings.drag_to_reorder = item.get_active()
+        self.app.settings.save()
+
     def _on_press(self, _w, event):
         if event.button != 3:
             return False
@@ -246,6 +250,11 @@ class Bar(Gtk.Window):
         if task_manager:
             menu.append(menu_item("Administrador de tareas", task_manager,
                                   icon="utilities-system-monitor-symbolic"))
+        menu.append(Gtk.SeparatorMenuItem())
+        reorder = Gtk.CheckMenuItem(label="Cambiar el orden de las apps arrastrando")
+        reorder.set_active(self.app.settings.drag_to_reorder)
+        reorder.connect("toggled", self._on_drag_to_reorder_toggled)
+        menu.append(reorder)
         menu.append(menu_item("Configuración de la barra de tareas", self.app.show_settings,
                               icon="emblem-system-symbolic"))
         menu.append(Gtk.SeparatorMenuItem())

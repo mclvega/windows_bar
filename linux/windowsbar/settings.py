@@ -24,6 +24,8 @@ class Settings:
     center_tasks: bool = True
     # Los iconos de las apps se amplían bajo el ratón (como un dock, sin salirse de la barra).
     magnify_task_icons: bool = True
+    # Los iconos de la barra se pueden reordenar arrastrándolos (las ancladas guardan su orden).
+    drag_to_reorder: bool = False
 
     # ---- Varios monitores ----
     show_on_all_monitors: bool = True

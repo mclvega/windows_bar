@@ -16,6 +16,8 @@ MAX_MAGNIFICATION = 1.4
 MAGNIFY_RADIUS = 1.5          # en botones: solo los vecinos inmediatos
 SMOOTHING = 0.09              # s: constante de tiempo del suavizado hacia el tamaño objetivo
 
+DRAGGED_OPACITY = 0.6         # botón que se está arrastrando para reordenar
+
 
 def _normalize(text):
     """Solo letras y números, sin tildes ni mayúsculas: «Windows (192.168.31.99)» → «windows1921683199»."""
@@ -96,6 +98,8 @@ class TaskModel(GObject.Object):
         self.screen.force_update()
         self.index = AppIndex()
         self._identity = {}  # xid -> (key, app)
+        # Orden elegido arrastrando para las apps abiertas no ancladas (solo durante la sesión).
+        self._session_order = []
         self.queue_changed = Debouncer(60, lambda: self.emit("changed"))
 
         for w in self.screen.get_windows():
@@ -179,7 +183,13 @@ class TaskModel(GObject.Object):
             if group is None:
                 group = groups[key] = TaskGroup(key, app, False)
             group.windows.append(w)
-        return list(groups.values())
+        result = list(groups.values())
+        # Las ancladas, en su orden guardado; detrás, las abiertas en el orden elegido arrastrando
+        # (las que no se han movido, al final y en el orden en que se abrieron).
+        rank = {key: i for i, key in enumerate(self._session_order)}
+        unpinned = [g for g in result if not g.pinned]
+        unpinned.sort(key=lambda g: rank.get(g.key, len(rank)))
+        return [g for g in result if g.pinned] + unpinned
 
     # -- Anclajes --
 
@@ -193,6 +203,41 @@ class TaskModel(GObject.Object):
         elif not pinned and desktop_id in pins:
             pins.remove(desktop_id)
         self.settings.save()
+        self.queue_changed()
+
+    # -- Orden --
+
+    def _pin_entries(self):
+        """Entradas de pinned_apps con la clave de su grupo (None si la app ya no existe)."""
+        result = []
+        for entry in self.settings.pinned_apps:
+            info = app_info(entry)
+            result.append((entry, info.get_id() if info is not None else None))
+        return result
+
+    def move_pin(self, key, offset):
+        """Mueve una app anclada `offset` puestos entre las ancladas visibles."""
+        keys = [k for _, k in self._pin_entries() if k is not None]
+        if key not in keys:
+            return
+        i = keys.index(key)
+        j = max(0, min(len(keys) - 1, i + offset))
+        keys.insert(j, keys.pop(i))
+        self.set_order(keys, None)
+
+    def set_order(self, pinned_keys, unpinned_keys):
+        """Guarda el orden de las ancladas (y, si se da, el de las abiertas no ancladas)."""
+        entries = self._pin_entries()
+        by_key = {k: e for e, k in entries if k is not None}
+        ordered = [by_key[k] for k in pinned_keys if k in by_key]
+        # Las que no se mostraban (apps desinstaladas, otro monitor…) conservan su sitio al final.
+        ordered += [e for e in self.settings.pinned_apps if e not in ordered]
+        if ordered != self.settings.pinned_apps:
+            self.settings.pinned_apps[:] = ordered
+            self.settings.save()
+        if unpinned_keys is not None:
+            self._session_order = list(unpinned_keys) + [k for k in self._session_order
+                                                         if k not in unpinned_keys]
         self.queue_changed()
 
 
@@ -219,11 +264,19 @@ class TaskList(Gtk.EventBox):
         self.connect("leave-notify-event", self._on_leave)
         self._tick_id = 0
         self._last_frame = 0
+        self._pressed = None          # botón pulsado con el botón izquierdo (posible arrastre)
+        self._press_x = 0
+        self._dragging = False
+        self._refresh_deferred = False
         handler = app.tasks.connect("changed", self.refresh)
         self.connect("destroy", lambda *_: (app.tasks.disconnect(handler), self._stop_animation()))
         self.refresh()
 
     def refresh(self, *_):
+        # Durante un arrastre, refrescar devolvería los botones a su orden guardado: se espera al soltar.
+        if self._dragging:
+            self._refresh_deferred = True
+            return
         model = self.app.tasks
         monitor = None if self.app.settings.show_tasks_on_all_bars else self.bar.monitor
         groups = model.groups(monitor)
@@ -240,7 +293,79 @@ class TaskList(Gtk.EventBox):
             keys.add(group.key)
         for key in list(self.buttons):
             if key not in keys:
-                self.buttons.pop(key).destroy()
+                button = self.buttons.pop(key)
+                if button is self._pressed:
+                    self._pressed = None
+                button.destroy()
+
+    # -- Reordenar arrastrando --
+
+    def press(self, button, event):
+        self._pressed = button
+        self._press_x = event.x_root
+
+    def release(self):
+        """Fin de la pulsación; True si fue un arrastre (entonces no cuenta como clic)."""
+        dragged = self._dragging
+        self._pressed = None
+        if dragged:
+            self._finish_drag()
+        return dragged
+
+    def _drag_motion(self, event):
+        """Movimiento con el botón izquierdo pulsado; True si se está arrastrando un botón."""
+        button = self._pressed
+        if button is None or not event.state & Gdk.ModifierType.BUTTON1_MASK:
+            if self._dragging:  # se perdió la suelta (p. ej. otro programa tomó el ratón)
+                self._pressed = None
+                self._finish_drag()
+            return False
+        if not self._dragging:
+            if not self.app.settings.drag_to_reorder or button.group is None:
+                return False
+            threshold = Gtk.Settings.get_default().get_property("gtk-dnd-drag-threshold")
+            if abs(event.x_root - self._press_x) < threshold:
+                return False
+            self._dragging = True
+            button.dragged = True
+            button.set_opacity(DRAGGED_OPACITY)
+            self.reset_magnification()
+        self._move_dragged(event.x_root)
+        return True
+
+    def _move_dragged(self, x_root):
+        """Coloca el botón arrastrado donde está el ratón: tantos puestos como botones tengan su centro
+        a la izquierda. Las ancladas solo se mueven entre ancladas y las abiertas entre ellas."""
+        dragged = self._pressed
+        buttons = self._ordered_buttons()
+        index = 0
+        for button in buttons:
+            window = button.get_window()
+            if button is dragged or window is None:
+                continue
+            alloc = button.get_allocation()
+            _, ox, _ = window.get_origin()
+            if ox + alloc.x + alloc.width / 2 < x_root:
+                index += 1
+        pinned_count = sum(1 for b in buttons if b.group is not None and b.group.pinned)
+        if dragged.group.pinned:
+            low, high = 0, pinned_count - 1
+        else:
+            low, high = pinned_count, len(buttons) - 1
+        index = max(low, min(high, index))
+        if buttons.index(dragged) != index:
+            self.box.reorder_child(dragged, index)
+
+    def _finish_drag(self):
+        self._dragging = False
+        buttons = self._ordered_buttons()
+        for button in buttons:
+            button.set_opacity(1.0)
+        groups = [b.group for b in buttons if b.group is not None]
+        self._refresh_deferred = False
+        # Guarda el orden (las ancladas, en la configuración) y avisa a todas las barras.
+        self.app.tasks.set_order([g.key for g in groups if g.pinned],
+                                 [g.key for g in groups if not g.pinned])
 
     # -- Magnificación --
 
@@ -248,6 +373,8 @@ class TaskList(Gtk.EventBox):
         return [c for c in self.box.get_children() if isinstance(c, TaskButton)]
 
     def _on_motion(self, _widget, event):
+        if self._drag_motion(event):
+            return True
         if not self.app.settings.magnify_task_icons:
             self.reset_magnification()
             return False
@@ -340,6 +467,7 @@ class TaskButton(Gtk.Button):
         self._gicon_id = None
         self.magnification = 1.0
         self.target_magnification = 1.0
+        self.dragged = False          # se acaba de arrastrar: la suelta no es un clic
         self._icon_size = ICON_SIZE
         # La ventana de entrada propia del botón tapa la del EventBox de TaskList: sin esta máscara
         # el movimiento del ratón no llega nunca a TaskList (que lo recibe por propagación).
@@ -424,6 +552,9 @@ class TaskButton(Gtk.Button):
                 log.debug("No se pudo relanzar: %s", e)
 
     def _on_clicked(self, _btn):
+        if self.dragged:
+            self.dragged = False
+            return
         wins = self.group.windows
         t = event_time(self)
         if not wins:
@@ -438,16 +569,32 @@ class TaskButton(Gtk.Button):
             self._windows_menu(Gtk.get_current_event())
 
     def _on_press(self, _btn, event):
+        if event.button == 1 and event.type == Gdk.EventType.BUTTON_PRESS:
+            self.dragged = False
+            task_list = self.get_ancestor(TaskList)
+            if task_list is not None:
+                task_list.press(self, event)
         if event.button == 3:
             self._context_menu(event)
             return True
         return False
 
     def _on_release(self, _btn, event):
+        if event.button == 1:
+            task_list = self.get_ancestor(TaskList)
+            if task_list is not None and task_list.release():
+                self.dragged = True
+                # Si el ratón ya no está sobre el botón no llegará «clicked» para borrar la marca.
+                GLib.idle_add(self._clear_dragged)
+            return False
         if event.button == 2:
             self.launch_new()
             return True
         return False
+
+    def _clear_dragged(self):
+        self.dragged = False
+        return GLib.SOURCE_REMOVE
 
     def _on_leave(self, _btn, event):
         # False: el botón sigue haciendo lo suyo al salir el ratón (quitar el resaltado).
@@ -485,6 +632,17 @@ class TaskButton(Gtk.Button):
             menu.append(menu_item("Desanclar de la barra de tareas" if pinned else "Anclar a la barra de tareas",
                                   lambda: self.app.tasks.set_pinned(desktop_id, not pinned),
                                   icon="view-pin-symbolic"))
+            # Cambiar el orden solo está permitido con la opción de arrastrar activada.
+            if pinned and self.app.settings.drag_to_reorder:
+                pins = [b.group.key for b in self.get_parent().get_children()
+                        if isinstance(b, TaskButton) and b.group is not None and b.group.pinned]
+                index = pins.index(g.key) if g.key in pins else -1
+                if index > 0:
+                    menu.append(menu_item("Mover a la izquierda", lambda: self.app.tasks.move_pin(g.key, -1),
+                                          icon="go-previous-symbolic"))
+                if 0 <= index < len(pins) - 1:
+                    menu.append(menu_item("Mover a la derecha", lambda: self.app.tasks.move_pin(g.key, 1),
+                                          icon="go-next-symbolic"))
         if g.windows:
             def close_all():
                 t = event_time(self)
