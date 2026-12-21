@@ -34,6 +34,29 @@ namespace WindowsBar.Controls
 
         private TaskbarWindow Host => Window.GetWindow(this) as TaskbarWindow;
 
+        #region Magnificación
+        private double _magnification = 1;
+
+        /// <summary>Escala hacia la que anima el icono (la fija <see cref="TaskList"/> según el ratón).</summary>
+        public double TargetMagnification { get; set; } = 1;
+
+        /// <summary>
+        /// Escala actual del icono (1 = normal). Es una escala de render: no cambia el tamaño del botón ni
+        /// recoloca nada, así que no tiembla y el icono nunca se sale de la barra.
+        /// </summary>
+        public double Magnification
+        {
+            get => _magnification;
+            set
+            {
+                value = Math.Max(1, value);
+                if (value == _magnification) return;
+                _magnification = value;
+                IconScale.ScaleX = IconScale.ScaleY = value;
+            }
+        }
+        #endregion
+
         private void TaskButton_Loaded(object sender, RoutedEventArgs e)
         {
             _group = DataContext as TaskGroup;

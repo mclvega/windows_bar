@@ -395,6 +395,7 @@ namespace WindowsBar.Views
             TaskViewButton.Visibility = s.ShowTaskView ? Visibility.Visible : Visibility.Collapsed;
             ShowDesktopButton.Visibility = s.ShowDesktopButton ? Visibility.Visible : Visibility.Collapsed;
             Layout.CenterMiddle = s.CenterTasks;
+            if (!s.MagnifyTaskIcons) TaskList.ResetMagnification();
         }
 
         /// <summary>

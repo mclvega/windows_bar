@@ -6,7 +6,8 @@
                   PreviewMouseLeftButtonDown="Items_PreviewMouseLeftButtonDown"
                   PreviewMouseMove="Items_PreviewMouseMove"
                   PreviewMouseLeftButtonUp="Items_PreviewMouseLeftButtonUp"
-                  LostMouseCapture="Items_LostMouseCapture">
+                  LostMouseCapture="Items_LostMouseCapture"
+                  MouseLeave="Items_MouseLeave">
         <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal" />

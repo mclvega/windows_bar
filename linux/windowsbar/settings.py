@@ -22,6 +22,8 @@ class Settings:
     auto_hide: bool = False
     # True: apps centradas (Windows 11). False: alineadas a la izquierda.
     center_tasks: bool = True
+    # Los iconos de las apps se amplían bajo el ratón (como un dock, sin salirse de la barra).
+    magnify_task_icons: bool = True
 
     # ---- Varios monitores ----
     show_on_all_monitors: bool = True

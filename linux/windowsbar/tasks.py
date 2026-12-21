@@ -1,13 +1,20 @@
 """Apps ancladas y ventanas abiertas, agrupadas por aplicación (Wnck)."""
 
+import math
 import os
 
-from gi.repository import Gio, GLib, GObject, Gtk, Wnck
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Wnck
 
 from .util import (Debouncer, app_info, event_time, fold, gicon_available, launch, log, menu_item,
                    popup_menu, set_pixbuf, spawn)
 
 ICON_SIZE = 24
+
+# Magnificación discreta: solo crece el icono dentro de su botón (24 → 34 px); el botón no
+# cambia de tamaño, así que la fila no se recoloca y la barra no crece (34 + 5 del indicador < 40).
+MAX_MAGNIFICATION = 1.4
+MAGNIFY_RADIUS = 1.5          # en botones: solo los vecinos inmediatos
+SMOOTHING = 0.09              # s: constante de tiempo del suavizado hacia el tamaño objetivo
 
 
 def _normalize(text):
@@ -196,14 +203,24 @@ def activate_window(w, timestamp):
     w.activate(timestamp)
 
 
-class TaskList(Gtk.Box):
+class TaskList(Gtk.EventBox):
+    """Fila de botones de apps. Es un EventBox para recibir el movimiento del ratón (magnificación)."""
+
     def __init__(self, app, bar):
-        super().__init__(spacing=0)
+        super().__init__()
         self.app = app
         self.bar = bar
         self.buttons = {}
+        self.box = Gtk.Box(spacing=0)
+        self.add(self.box)
+        self.set_visible_window(False)
+        self.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("motion-notify-event", self._on_motion)
+        self.connect("leave-notify-event", self._on_leave)
+        self._tick_id = 0
+        self._last_frame = 0
         handler = app.tasks.connect("changed", self.refresh)
-        self.connect("destroy", lambda *_: app.tasks.disconnect(handler))
+        self.connect("destroy", lambda *_: (app.tasks.disconnect(handler), self._stop_animation()))
         self.refresh()
 
     def refresh(self, *_):
@@ -216,15 +233,89 @@ class TaskList(Gtk.Box):
             button = self.buttons.get(group.key)
             if button is None:
                 button = self.buttons[group.key] = TaskButton(self.app, self.bar)
-                self.pack_start(button, False, False, 0)
+                self.box.pack_start(button, False, False, 0)
                 button.show_all()
             button.update(group, active)
-            self.reorder_child(button, i)
+            self.box.reorder_child(button, i)
             keys.add(group.key)
         for key in list(self.buttons):
             if key not in keys:
                 self.buttons.pop(key).destroy()
 
+    # -- Magnificación --
+
+    def _ordered_buttons(self):
+        return [c for c in self.box.get_children() if isinstance(c, TaskButton)]
+
+    def _on_motion(self, _widget, event):
+        if not self.app.settings.magnify_task_icons:
+            self.reset_magnification()
+            return False
+        buttons = self._ordered_buttons()
+        # Posición del ratón en botones: índice del botón bajo él + fracción dentro de él.
+        slot = None
+        for i, button in enumerate(buttons):
+            window = button.get_window()
+            if window is None:
+                continue
+            alloc = button.get_allocation()
+            _, ox, _ = window.get_origin()
+            x = event.x_root - (ox + alloc.x)
+            if alloc.width > 0 and 0 <= x < alloc.width:
+                slot = i + x / alloc.width
+                break
+        if slot is None:
+            return False
+        for i, button in enumerate(buttons):
+            distance = abs(i + 0.5 - slot)
+            weight = 0.0 if distance >= MAGNIFY_RADIUS else math.cos(math.pi / 2 * distance / MAGNIFY_RADIUS)
+            button.target_magnification = 1 + (MAX_MAGNIFICATION - 1) * weight
+        self._start_animation()
+        return False
+
+    def _on_leave(self, _widget, event):
+        # Pasar a un botón hijo también genera «leave»: solo cuenta salir de verdad de la fila.
+        if event.detail == Gdk.NotifyType.INFERIOR:
+            return False
+        for button in self._ordered_buttons():
+            button.target_magnification = 1.0
+        self._start_animation()
+        return False
+
+    def _start_animation(self):
+        if not self._tick_id:
+            self._last_frame = 0
+            self._tick_id = self.add_tick_callback(self._on_tick)
+
+    def _stop_animation(self):
+        if self._tick_id:
+            self.remove_tick_callback(self._tick_id)
+            self._tick_id = 0
+
+    def _on_tick(self, _widget, clock):
+        """Un paso por fotograma: suavizado exponencial hacia el objetivo; se para al llegar."""
+        now = clock.get_frame_time()   # µs
+        dt = 0.016 if not self._last_frame else min(0.1, (now - self._last_frame) / 1e6)
+        self._last_frame = now
+        k = 1 - math.exp(-dt / SMOOTHING)
+        moving = False
+        for button in self._ordered_buttons():
+            diff = button.target_magnification - button.magnification
+            if abs(diff) < 0.002:
+                button.set_magnification(button.target_magnification)
+                continue
+            button.set_magnification(button.magnification + diff * k)
+            moving = True
+        if not moving:
+            self._tick_id = 0
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    def reset_magnification(self):
+        self._stop_animation()
+        for button in self._ordered_buttons():
+            button.target_magnification = 1.0
+            button.set_magnification(1.0)
 
 class TaskButton(Gtk.Button):
     def __init__(self, app, bar):
@@ -233,6 +324,9 @@ class TaskButton(Gtk.Button):
         self.bar = bar
         self.group = None
         self._gicon_id = None
+        self.magnification = 1.0
+        self.target_magnification = 1.0
+        self._icon_size = ICON_SIZE
         self.set_relief(Gtk.ReliefStyle.NONE)
         self.get_style_context().add_class("task")
 
@@ -265,21 +359,35 @@ class TaskButton(Gtk.Button):
         else:
             self.set_tooltip_text(group.name)
 
+    def set_magnification(self, value):
+        """Escala del icono (1 = normal): solo crece el icono; el botón no cambia de tamaño."""
+        value = max(1.0, value)
+        if value == self.magnification:
+            return
+        self.magnification = value
+        # Tamaños pares: el icono crece igual por cada lado y no se descentra medio píxel (no tiembla).
+        size = 2 * round(ICON_SIZE * value / 2)
+        if size != self._icon_size:
+            self._icon_size = size
+            if self.group is not None:
+                self._update_icon()
+
     def _update_icon(self):
         app = self.group.app
         gicon = app.get_icon() if app is not None else None
+        size = self._icon_size
         if gicon_available(gicon, ICON_SIZE):
             if self._gicon_id != app.get_id():
                 self.image.set_from_gicon(gicon, Gtk.IconSize.LARGE_TOOLBAR)
-                self.image.set_pixel_size(ICON_SIZE)
                 self._gicon_id = app.get_id()
+            self.image.set_pixel_size(size)
             return
         self._gicon_id = None
         if self.group.windows:
-            set_pixbuf(self.image, self.group.windows[0].get_icon(), ICON_SIZE, self.get_scale_factor())
+            set_pixbuf(self.image, self.group.windows[0].get_icon(), size, self.get_scale_factor())
         else:
             self.image.set_from_icon_name("application-x-executable", Gtk.IconSize.LARGE_TOOLBAR)
-            self.image.set_pixel_size(ICON_SIZE)
+            self.image.set_pixel_size(size)
 
     # -- Acciones --
 

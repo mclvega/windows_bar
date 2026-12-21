@@ -48,7 +48,12 @@
             </Border>
 
             <Image Source="{Binding Icon}" Width="{StaticResource TaskIconSize}" Height="{StaticResource TaskIconSize}"
-                   RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,0,2" />
+                   RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,0,2" RenderTransformOrigin="0.5,0.5">
+                <!-- Magnificación: escala de render (subpíxel, sin tocar el layout) -->
+                <Image.RenderTransform>
+                    <ScaleTransform x:Name="IconScale" />
+                </Image.RenderTransform>
+            </Image>
 
             <!-- Número de ventanas abiertas (solo apps ancladas con varias) -->
             <Border MinWidth="16" Height="16" CornerRadius="8" Padding="4,0"

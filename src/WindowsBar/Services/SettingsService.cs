@@ -47,6 +47,9 @@ namespace WindowsBar.Services
         /// <summary>true: los botones de la barra se reordenan arrastrándolos.</summary>
         public bool DragToReorder { get; set; }
 
+        /// <summary>true: los iconos de las apps se amplían al pasar el ratón (como un dock, sin salirse de la barra).</summary>
+        public bool MagnifyTaskIcons { get; set; } = true;
+
         // ---- Elementos de la barra ----
         public bool ShowWidgets { get; set; } = true;
         public bool ShowSearch { get; set; } = true;

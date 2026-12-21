@@ -14,6 +14,8 @@ SECTIONS = [
          "Mientras WindowsBar está en marcha, Super abre su menú Inicio."),
         ("auto_hide", "Ocultar automáticamente la barra de tareas", ""),
         ("center_tasks", "Alinear al centro", "Como en Windows 11. Si no, a la izquierda."),
+        ("magnify_task_icons", "Ampliar los iconos al pasar el ratón",
+         "Los iconos de las apps crecen bajo el ratón sin salirse de la barra."),
     ]),
     ("Varios monitores", [
         ("show_on_all_monitors", "Mostrar la barra en todos los monitores", ""),

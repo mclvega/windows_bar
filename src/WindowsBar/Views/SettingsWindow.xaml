@@ -94,6 +94,16 @@
 
                     <Border Style="{StaticResource SettingCard}">
                         <DockPanel>
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Tag="MagnifyTaskIcons" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingTitle}" Text="Ampliar los iconos al pasar el ratón" />
+                                <TextBlock Style="{StaticResource SettingSubtitle}" Text="Los iconos de las apps crecen bajo el ratón sin salirse de la barra." />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource SettingCard}">
+                        <DockPanel>
                             <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitch}" Tag="MaximizeNewWindows" />
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingTitle}" Text="Abrir las ventanas nuevas maximizadas" />
